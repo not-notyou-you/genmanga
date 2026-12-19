@@ -1,0 +1,243 @@
+[
+  {
+    "id": "rally01",
+    "panels": [
+      {
+        "description": "a boy holding a badminton racket in ready stance, focused",
+        "reference": "refs_synthetic/rally01_p0_stand_ready.png",
+        "dialogue": "Ayo!",
+        "pose": "stand_ready"
+      },
+      {
+        "description": "the boy lunging to return a low shuttlecock",
+        "reference": "refs_synthetic/rally01_p1_lunge.png",
+        "dialogue": "",
+        "pose": "lunge"
+      },
+      {
+        "description": "the boy jumping high to smash the shuttlecock",
+        "reference": "refs_synthetic/rally01_p2_jump_spike.png",
+        "dialogue": "Sekarang!",
+        "pose": "jump_spike"
+      }
+    ]
+  },
+  {
+    "id": "volley02",
+    "panels": [
+      {
+        "description": "a boy tossing a volleyball up for a jump serve",
+        "reference": "refs_synthetic/volley02_p0_serve_toss.png",
+        "dialogue": "Servis!",
+        "pose": "serve_toss"
+      },
+      {
+        "description": "the boy spiking the volleyball over the net",
+        "reference": "refs_synthetic/volley02_p1_jump_spike.png",
+        "dialogue": "",
+        "pose": "jump_spike"
+      },
+      {
+        "description": "the boy landing after the spike",
+        "reference": "refs_synthetic/volley02_p2_land_squat.png",
+        "dialogue": "Masuk!",
+        "pose": "land_squat"
+      }
+    ]
+  },
+  {
+    "id": "defense03",
+    "panels": [
+      {
+        "description": "a boy crouching in receive position",
+        "reference": "refs_synthetic/defense03_p0_crouch_ready.png",
+        "dialogue": "Datang!",
+        "pose": "crouch_ready"
+      },
+      {
+        "description": "the boy receiving the ball with a forearm pass",
+        "reference": "refs_synthetic/defense03_p1_bump_receive.png",
+        "dialogue": "",
+        "pose": "bump_receive"
+      },
+      {
+        "description": "the boy stretching sideways to reach the ball",
+        "reference": "refs_synthetic/defense03_p2_reach.png",
+        "dialogue": "Belum selesai!",
+        "pose": "reach"
+      }
+    ]
+  },
+  {
+    "id": "block04",
+    "panels": [
+      {
+        "description": "a boy watching the opponent at the net",
+        "reference": "refs_synthetic/block04_p0_stand_ready.png",
+        "dialogue": "",
+        "pose": "stand_ready"
+      },
+      {
+        "description": "the boy jumping to block with both arms raised",
+        "reference": "refs_synthetic/block04_p1_block_jump.png",
+        "dialogue": "Blok!",
+        "pose": "block_jump"
+      },
+      {
+        "description": "the boy celebrating with arms raised",
+        "reference": "refs_synthetic/block04_p2_celebrate.png",
+        "dialogue": "Yes!",
+        "pose": "celebrate"
+      }
+    ]
+  },
+  {
+    "id": "training05",
+    "panels": [
+      {
+        "description": "a boy walking onto an outdoor track in the morning",
+        "reference": "refs_synthetic/training05_p0_walk.png",
+        "dialogue": "Pagi...",
+        "pose": "walk"
+      },
+      {
+        "description": "the boy sprinting on the track",
+        "reference": "refs_synthetic/training05_p1_run.png",
+        "dialogue": "",
+        "pose": "run"
+      },
+      {
+        "description": "the boy bent over, hands on knees, out of breath",
+        "reference": "refs_synthetic/training05_p2_tired.png",
+        "dialogue": "Capek...",
+        "pose": "tired"
+      }
+    ]
+  },
+  {
+    "id": "coach06",
+    "panels": [
+      {
+        "description": "a boy running across the court",
+        "reference": "refs_synthetic/coach06_p0_run.png",
+        "dialogue": "",
+        "pose": "run"
+      },
+      {
+        "description": "the boy throwing a ball to a teammate",
+        "reference": "refs_synthetic/coach06_p1_throw.png",
+        "dialogue": "Tangkap!",
+        "pose": "throw"
+      },
+      {
+        "description": "the boy pointing forward giving instructions",
+        "reference": "refs_synthetic/coach06_p2_point.png",
+        "dialogue": "Ke sana!",
+        "pose": "point"
+      }
+    ]
+  },
+  {
+    "id": "football07",
+    "panels": [
+      {
+        "description": "a boy dribbling a soccer ball while running",
+        "reference": "refs_synthetic/football07_p0_run.png",
+        "dialogue": "",
+        "pose": "run"
+      },
+      {
+        "description": "the boy kicking the soccer ball hard",
+        "reference": "refs_synthetic/football07_p1_kick.png",
+        "dialogue": "Tendang!",
+        "pose": "kick"
+      },
+      {
+        "description": "the boy celebrating a goal",
+        "reference": "refs_synthetic/football07_p2_celebrate.png",
+        "dialogue": "Gol!",
+        "pose": "celebrate"
+      }
+    ]
+  },
+  {
+    "id": "comeback08",
+    "panels": [
+      {
+        "description": "a tired boy catching his breath on the court",
+        "reference": "refs_synthetic/comeback08_p0_tired.png",
+        "dialogue": "Masih bisa...",
+        "pose": "tired"
+      },
+      {
+        "description": "the boy standing up again, determined",
+        "reference": "refs_synthetic/comeback08_p1_stand_ready.png",
+        "dialogue": "",
+        "pose": "stand_ready"
+      },
+      {
+        "description": "the boy jumping for a powerful smash",
+        "reference": "refs_synthetic/comeback08_p2_jump_spike.png",
+        "dialogue": "Ini dia!",
+        "pose": "jump_spike"
+      }
+    ]
+  },
+  {
+    "id": "rooftop09",
+    "panels": [
+      {
+        "description": "a boy walking on a school rooftop at sunset",
+        "reference": "refs_synthetic/rooftop09_p0_walk.png",
+        "dialogue": "",
+        "pose": "walk"
+      },
+      {
+        "description": "the boy pointing at the sky",
+        "reference": "refs_synthetic/rooftop09_p1_point.png",
+        "dialogue": "Lihat itu!",
+        "pose": "point"
+      },
+      {
+        "description": "the boy raising both arms happily",
+        "reference": "refs_synthetic/rooftop09_p2_celebrate.png",
+        "dialogue": "Keren!",
+        "pose": "celebrate"
+      }
+    ]
+  },
+  {
+    "id": "match10",
+    "panels": [
+      {
+        "description": "a boy preparing to serve in a gym",
+        "reference": "refs_synthetic/match10_p0_serve_toss.png",
+        "dialogue": "",
+        "pose": "serve_toss"
+      },
+      {
+        "description": "the boy stepping forward to reach the ball",
+        "reference": "refs_synthetic/match10_p1_lunge.png",
+        "dialogue": "Kejar!",
+        "pose": "lunge"
+      },
+      {
+        "description": "the boy jumping at the net",
+        "reference": "refs_synthetic/match10_p2_block_jump.png",
+        "dialogue": "",
+        "pose": "block_jump"
+      }
+    ]
+  },
+  {
+    "id": "real01",
+    "panels": [
+      {
+        "description": "a boy smashing a shuttlecock with a badminton racket, jumping, dynamic action pose",
+        "reference": "refs/badmin.png",
+        "dialogue": "Sekarang!",
+        "pose": "real_photo"
+      }
+    ]
+  }
+]

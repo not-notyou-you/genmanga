@@ -101,6 +101,19 @@ def aesthetic_components(img):
                 aes_smoothness=smooth, aes_legacy_score=float(legacy))
 
 
+def image_quality(img):
+    a = np.asarray(img.convert("RGB"))
+    g = cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)
+    s = 1024 / max(g.shape)
+    g1 = cv2.resize(g, (round(g.shape[1] * s), round(g.shape[0] * s)), interpolation=cv2.INTER_AREA)
+    lap = float(np.log1p(cv2.Laplacian(g1, cv2.CV_64F).var()))
+    f = a.astype(np.float32)
+    rg = f[..., 0] - f[..., 1]
+    yb = 0.5 * (f[..., 0] + f[..., 1]) - f[..., 2]
+    colorful = float(np.hypot(rg.std(), yb.std()) + 0.3 * np.hypot(rg.mean(), yb.mean()))
+    return dict(detail_sharpness=lap, colorfulness=colorful, rms_contrast=float(g.astype(np.float32).std() / 255))
+
+
 class Embedder:
     def __init__(self, device=None):
         import torch
@@ -130,6 +143,27 @@ class Embedder:
             x = self.dino_p(images=imgs, return_tensors="pt").to(self.device)
             f = self.dino(**x).last_hidden_state[:, 0]
         return (f / f.norm(dim=-1, keepdim=True)).cpu().numpy()
+
+
+class AnimeAestheticScorer:
+    def __init__(self, model="cafeai/cafe_aesthetic", device=None):
+        import torch
+        from transformers import AutoImageProcessor, AutoModelForImageClassification
+        self.torch = torch
+        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.proc = AutoImageProcessor.from_pretrained(model)
+        self.model = AutoModelForImageClassification.from_pretrained(model).to(self.device).eval()
+        labels = {i: l.lower() for i, l in self.model.config.id2label.items()}
+        self.bad = next((i for i, l in labels.items() if "not" in l), None)
+
+    def __call__(self, imgs):
+        out = []
+        for i in range(0, len(imgs), 16):
+            with self.torch.no_grad():
+                x = self.proc(images=imgs[i:i + 16], return_tensors="pt").to(self.device)
+                p = self.torch.softmax(self.model(**x).logits, -1).cpu().numpy()
+            out.append(1 - p[:, self.bad] if self.bad is not None else p.max(1))
+        return np.concatenate(out)
 
 
 def batched(fn, imgs, bs=16):
@@ -179,7 +213,7 @@ class LPIPSScorer:
 
 
 def evaluate(generations_csv, char_ref_dir, style_ref_dir, out_dir, device=None, do_pose=True,
-             pose_scorer=None, embedder=None, lpips_scorer=None, distribution_fn=None):
+             pose_scorer=None, embedder=None, lpips_scorer=None, distribution_fn=None, aesthetic_scorer="auto"):
     os.makedirs(out_dir, exist_ok=True)
     df = pd.read_csv(generations_csv)
     pose = pose_scorer or (PoseScorer() if do_pose else None)
@@ -200,6 +234,16 @@ def evaluate(generations_csv, char_ref_dir, style_ref_dir, out_dir, device=None,
     g_dino = batched(emb.dino_image, gen_imgs)
     g_clip = batched(emb.clip_image, gen_imgs)
     t_clip = batched(emb.clip_text, df["description"].tolist())
+    anime_aes = None
+    if aesthetic_scorer == "auto":
+        try:
+            aesthetic_scorer = AnimeAestheticScorer()
+        except Exception as e:
+            print("Anime aesthetic scorer tidak tersedia:", type(e).__name__, str(e)[:120])
+            aesthetic_scorer = None
+    if aesthetic_scorer is not None:
+        anime_aes = aesthetic_scorer(gen_imgs)
+        del aesthetic_scorer
     for i, r in df.iterrows():
         gen = gen_imgs[i]
         ref = load_rgb(r["reference"])
@@ -208,10 +252,13 @@ def evaluate(generations_csv, char_ref_dir, style_ref_dir, out_dir, device=None,
             rec.update(pose.score(gen, ref))
         rec.update(edge_scores(gen, load_rgb(r["canny"])))
         rec.update(aesthetic_components(gen))
+        rec.update(image_quality(gen))
         rec["clip_score"] = float(100 * max(0.0, g_clip[i] @ t_clip[i]))
         rec["char_dino_sim"] = float(g_dino[i] @ char_dino_c)
         rec["char_clip_sim"] = float(g_clip[i] @ char_clip_c)
         rec["lpips_to_ref"] = lp(gen, ref)
+        if anime_aes is not None:
+            rec["anime_aesthetic"] = float(anime_aes[i])
         rows.append(rec)
     res = pd.DataFrame(rows)
 

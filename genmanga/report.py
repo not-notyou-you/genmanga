@@ -8,7 +8,8 @@ import pandas as pd
 from PIL import Image
 
 VARIANT_ORDER = ["base", "base_cn", "full", "full_no_cn", "full_no_pose", "full_no_canny",
-                 "full_no_style", "full_no_char", "full_no_detail"]
+                 "full_no_style", "full_no_char", "full_no_detail", "single_lora",
+                 "sota_t2i_adapter", "sota_ip_adapter", "sota_animagine4", "diffsensei"]
 
 VARIANT_LABEL = {
     "base": "Base (tanpa apa pun)",
@@ -20,6 +21,11 @@ VARIANT_LABEL = {
     "full_no_style": "Full tanpa LoRA style",
     "full_no_char": "Full tanpa LoRA karakter",
     "full_no_detail": "Full tanpa Detailer",
+    "single_lora": "1 LoRA gabungan (bukan 3 terpisah)",
+    "sota_t2i_adapter": "SOTA: T2I-Adapter Pose",
+    "sota_ip_adapter": "SOTA: ControlNet + IP-Adapter",
+    "sota_animagine4": "SOTA: Animagine XL 4.0 + ControlNet",
+    "diffsensei": "SOTA: DiffSensei",
 }
 
 KEY_METRICS = [
@@ -32,6 +38,9 @@ KEY_METRICS = [
     ("char_clip_sim", "Kemiripan karakter (CLIP)", "higher", 1.0),
     ("aes_legacy_score", "Aesthetic score (lama)", "higher", 1.0),
     ("aes_contrast", "Kontras", "higher", 1.0),
+    ("anime_aesthetic", "Estetika anime (model)", "higher", 1.0),
+    ("detail_sharpness", "Ketajaman detail", "higher", 1.0),
+    ("colorfulness", "Kecerahan warna", "higher", 1.0),
     ("lpips_to_ref", "LPIPS ke referensi", "lower", 1.0),
 ]
 
@@ -237,7 +246,8 @@ def key_metrics(res, highlight=True):
     rows = []
     for v in _order(res.variant.unique()):
         g = res[res.variant == v]
-        rec = {"Varian": VARIANT_LABEL.get(v, v), "n": len(g)}
+        rec = {"Varian": VARIANT_LABEL.get(v, v), "Gambar": len(g),
+               "Panel": g[["case", "panel"]].drop_duplicates().shape[0] if "case" in g else len(g)}
         for col, label, _, _ in KEY_METRICS:
             if col in g:
                 x = g[col].astype(float).dropna()
@@ -273,7 +283,92 @@ def key_metrics(res, highlight=True):
 def add_peak_vram(res, generations_csv):
     g = pd.read_csv(generations_csv)
     g["peak_vram_gb"] = g.meta.apply(lambda m: json.loads(m).get("peak_vram_gb", np.nan))
-    return res.merge(g[["image", "peak_vram_gb"]], on="image", how="left")
+    g["gen_seconds"] = g.meta.apply(lambda m: json.loads(m).get("gen_seconds", np.nan))
+    return res.drop(columns=[c for c in ("peak_vram_gb", "gen_seconds") if c in res]).merge(
+        g[["image", "peak_vram_gb", "gen_seconds"]], on="image", how="left")
+
+
+def show_efficiency(res):
+    _title("Efisiensi produksi per varian (detik per panel, VRAM puncak)")
+    if "gen_seconds" not in res:
+        print("Data waktu belum ada (generasi dibuat sebelum pencatatan waktu ditambahkan).")
+        return
+    rows = []
+    for v in _order(res.variant.unique()):
+        g = res[res.variant == v]
+        t = g.gen_seconds.dropna()
+        rows.append({"Varian": VARIANT_LABEL.get(v, v), "Detik/panel (median)": round(t.median(), 1) if len(t) else np.nan,
+                     "Detik/panel (mean ± SD)": f"{t.mean():.1f} ± {t.std():.1f}" if len(t) > 1 else "–",
+                     "Halaman 3 panel (menit)": round(3 * t.median() / 60, 2) if len(t) else np.nan,
+                     "VRAM puncak (GB)": round(g.peak_vram_gb.max(), 1) if "peak_vram_gb" in g and g.peak_vram_gb.notna().any() else np.nan})
+    _display(pd.DataFrame(rows).set_index("Varian"))
+    print("Catatan: waktu diukur pada GPU ini; varian SOTA memakai CPU offload sehingga lebih lambat dan tidak sebanding langsung.")
+
+
+def show_cross_panel(cross_csv):
+    _title("Konsistensi karakter lintas panel (DINOv2, antar-panel dalam satu halaman)")
+    if not os.path.exists(cross_csv):
+        print("Belum ada data lintas panel (butuh kasus dengan ≥ 2 panel).")
+        return None
+    c = pd.read_csv(cross_csv)
+    per_case = c.groupby(["variant", "case"]).cross_panel_dino.mean().reset_index()
+    t = per_case.groupby("variant").cross_panel_dino.agg(["mean", "std", "count"]).reindex(_order(per_case.variant.unique()))
+    t.index = [VARIANT_LABEL.get(v, v) for v in t.index]
+    t.columns = ["Rata-rata", "SD (antar kasus)", "Jumlah kasus"]
+    _display(t.round(4))
+    return per_case
+
+
+def show_diversity(div_csv):
+    _title("Keragaman antar-seed (LPIPS; lebih tinggi = lebih beragam, terlalu rendah = mode collapse)")
+    if not os.path.exists(div_csv):
+        print("Belum ada data keragaman.")
+        return
+    d = pd.read_csv(div_csv)
+    t = d.groupby("variant").lpips_diversity.agg(["mean", "std", "count"]).reindex(_order(d.variant.unique()))
+    t.index = [VARIANT_LABEL.get(v, v) for v in t.index]
+    t.columns = ["Rata-rata", "SD", "Pasangan"]
+    _display(t.round(4))
+
+
+def show_tradeoff(res, structure="pose_acc_bbox", aesthetics=("anime_aesthetic", "aes_legacy_score")):
+    import matplotlib.pyplot as plt
+    from .stats import aggregate_units
+    _title("Trade-off kontrol struktur vs estetika (titik = rata-rata per varian)")
+    aes = [a for a in aesthetics if a in res]
+    if structure not in res or not aes:
+        print("Kolom metrik belum lengkap.")
+        return
+    u = aggregate_units(res)
+    fig, axes = plt.subplots(1, len(aes), figsize=(6.5 * len(aes), 5), squeeze=False)
+    for ax, a in zip(axes[0], aes):
+        m = u.groupby("variant")[[structure, a]].mean()
+        for v, r in m.iterrows():
+            ax.scatter(r[structure], r[a], s=60, color="tab:green" if v == "full" else
+                       ("tab:purple" if str(v).startswith("sota") else "tab:gray"))
+            ax.annotate(VARIANT_LABEL.get(v, v), (r[structure], r[a]), fontsize=7, xytext=(4, 3), textcoords="offset points")
+        ax.set_xlabel("Akurasi pose (%)" if structure == "pose_acc_bbox" else structure)
+        ax.set_ylabel({k: l for k, l, _, _ in KEY_METRICS}.get(a, a))
+    plt.tight_layout()
+    plt.show()
+
+
+def show_aesthetic_validity(res):
+    from scipy import stats as st
+    _title("Validasi Manga Aesthetic Score terhadap model estetika anime (proksi, bukan pengganti penilaian manusia)")
+    if "anime_aesthetic" not in res:
+        print("Kolom anime_aesthetic tidak ada (model estetika gagal dimuat).")
+        return
+    rows = []
+    for col, label in [("aes_legacy_score", "Manga Aesthetic Score (bobot lama)"), ("aes_edge_density", "Edge density"),
+                       ("aes_contrast", "Kontras H/P"), ("aes_smoothness", "Smoothness"), ("aes_stroke_cv", "Variasi tebal garis")]:
+        if col in res:
+            x = res[[col, "anime_aesthetic"]].dropna()
+            r = st.spearmanr(x[col], x["anime_aesthetic"])
+            rows.append({"Komponen": label, "Spearman ρ": round(float(r.statistic), 3), "p": float(r.pvalue), "n": len(x)})
+    _display(pd.DataFrame(rows).set_index("Komponen"))
+    print("ρ mendekati 0 atau negatif berarti komponen tersebut tidak sejalan dengan penilai estetika independen; "
+          "bobot dapat dikalibrasi ulang dengan rating manusia (tahap 9).")
 
 
 def show_metric_bars(res, metrics=("pose_acc_bbox", "edge_f1", "clip_score", "char_dino_sim")):
@@ -304,13 +399,13 @@ def show_distribution(dist):
     d = d.set_index("Varian")[["n_gen", "n_ref", "fid", "kid_mean", "kid_std"]].round(4)
     _display(d)
     if d.n_gen.max() < 50:
-        print(f"Peringatan: hanya {int(d.n_gen.max())} gambar per varian. FID butuh ratusan gambar; "
-              "jangan laporkan FID ini sebagai temuan. KID sedikit lebih stabil tetapi tetap lemah.")
+        print(f"Peringatan: hanya {int(d.n_gen.max())} gambar per varian. FID tidak stabil di bawah ratusan gambar; "
+              "KID lebih stabil untuk sampel kecil tetapi variansnya tetap besar.")
     return d
 
 
 def show_tests(tests, alpha=0.05):
-    _title("Uji signifikansi berpasangan: FULL vs tiap varian (Wilcoxon + koreksi Holm)")
+    _title("Uji signifikansi berpasangan: FULL vs tiap varian (Wilcoxon + koreksi Holm; unit = panel, rata-rata seed)")
     if tests is None or len(tests) == 0:
         print("Tidak ada uji yang bisa dihitung.")
         return
@@ -333,3 +428,79 @@ def show_tests(tests, alpha=0.05):
             lambda r: ["background-color: #c8e6c9" if r["Signifikan"] else ""] * len(r), axis=1))
     except Exception:
         _display(t)
+
+
+def show_sweep(res, table, best, seeds=None, ref_id=None):
+    _title("Uji bobot Canny × LoRA karakter")
+    seeds = seeds or sorted(res.seed.unique())
+    ref_ids = [ref_id] if ref_id is not None else sorted(res.ref_id.unique()) if "ref_id" in res else [None]
+    for rid in ref_ids:
+        sub = res if rid is None else res[res.ref_id == rid]
+        items = []
+        for _, r in table.iterrows():
+            for sd in seeds:
+                row = sub[(sub.canny_scale == r.canny_scale) & (sub.char_weight == r.char_weight) & (sub.seed == sd)]
+                items.append((row.image.iloc[0] if len(row) else None,
+                              f"Canny {r.canny_scale:.2f} | char {r.char_weight:.1f}\nseed {sd}"))
+        _imgs(items, ncols=len(seeds), cell=2.6, suptitle=None if rid is None else f"Referensi {rid}")
+    t = table.rename(columns={"canny_scale": "Bobot Canny", "char_weight": "Bobot LoRA karakter",
+                              "pose_acc_bbox": "Akurasi pose (%)", "pose_gen_detected": "Pose terdeteksi",
+                              "char_dino_sim": "Kemiripan karakter", "clip_score": "CLIP score",
+                              "colorfulness": "Kecerahan warna", "rms_contrast": "Kontras", "edge_f1": "Edge F1",
+                              "memenuhi_pose": "Pose ≥ 95%"}).round(3)
+    print("Rata-rata atas semua referensi dan seed. Kecerahan warna & kontras lebih tinggi = tidak pudar. "
+          "Setelan dipilih di antara yang pose-nya ≥ 95%: kemiripan karakter + kecerahan warna + 0.5 × CLIP score (z-score).")
+    try:
+        mask = (table.canny_scale == best["canny_scale"]) & (table.char_weight == best["char_weight"])
+        _display(t.style.apply(lambda r: ["background-color: #c8e6c9; font-weight: bold" if mask.iloc[r.name] else ""] * len(r), axis=1))
+    except Exception:
+        _display(t)
+    print(f"Setelan terpilih: bobot Canny = {best['canny_scale']}, bobot LoRA karakter = {best['char_weight']}")
+
+
+def show_strength_curve(per_image, metrics=(("pose_acc_bbox", "Akurasi pose (%)"), ("edge_f1", "Edge F1"),
+                                             ("clip_score", "CLIP score"), ("char_dino_sim", "Kemiripan karakter"),
+                                             ("anime_aesthetic", "Estetika anime (model)"),
+                                             ("aes_legacy_score", "Manga Aesthetic Score"),
+                                             ("colorfulness", "Kecerahan warna"))):
+    import matplotlib.pyplot as plt
+    from scipy import stats as st
+    d = per_image[per_image.variant.str.startswith("strength_")].copy()
+    if not len(d):
+        print("Belum ada data kurva kekuatan.")
+        return
+    d["m"] = d.variant.str.replace("strength_", "").astype(float)
+    metrics = [(c, l) for c, l in metrics if c in d and d[c].notna().any()]
+    _title("Kurva kekuatan ControlNet: kontrol struktur vs estetika")
+    units = d.groupby(["m", "case", "panel"], as_index=False)[[c for c, _ in metrics]].mean()
+    ncol = 4
+    nrow = int(np.ceil(len(metrics) / ncol))
+    fig, axes = plt.subplots(nrow, ncol, figsize=(4.2 * ncol, 3.3 * nrow), squeeze=False)
+    rows = []
+    for ax, (c, l) in zip(axes.flat, metrics):
+        g = units.groupby("m")[c]
+        mean, sem = g.mean(), g.sem()
+        ax.errorbar(mean.index, mean.values, yerr=1.96 * sem.values, marker="o", capsize=3)
+        ax.set_title(l, fontsize=10)
+        ax.set_xlabel("pengali kekuatan ControlNet")
+        x = units[["m", c]].dropna()
+        r = st.spearmanr(x.m, x[c]) if x[c].nunique() > 1 else None
+        rows.append({"Metrik": l, "Spearman ρ (kekuatan vs metrik)": round(float(r.statistic), 3) if r else np.nan,
+                     "p": float(r.pvalue) if r else np.nan, "n unit": len(x),
+                     "Nilai pada 0×": round(float(mean.iloc[0]), 3), "Nilai pada 1×": round(float(mean.get(1.0, np.nan)), 3)})
+    for ax in list(axes.flat)[len(metrics):]:
+        ax.axis("off")
+    plt.tight_layout()
+    plt.show()
+    _display(pd.DataFrame(rows).set_index("Metrik"))
+    print("Error bar = 95% CI antar unit (kasus × panel, rata-rata seed).")
+
+
+def show_story(result, seed=0):
+    _title(f"Naskah → halaman komik{': ' + result['title'] if result.get('title') else ''}")
+    _display(pd.DataFrame(result["plan"]).set_index(["page", "panel"]))
+    t = result["timing"]
+    print(f"{t['pages']} halaman, {t['panels']} panel, {t['images']} gambar | total {t['total_seconds'] / 60:.1f} menit "
+          f"(perencanaan {t['planning_seconds']:.0f} dtk) | ±{t['seconds_per_page']:.0f} dtk per halaman")
+    pages = [p for p in result["pages"] if p.endswith(f"_s{seed}.png") and os.path.exists(p)]
+    _imgs([(p, os.path.basename(p)) for p in pages], ncols=min(3, max(1, len(pages))), cell=4.5)

@@ -15,7 +15,7 @@ import torch.nn.functional as F
 from PIL import Image
 from torchvision import transforms
 
-from .config import TrainConfig, save_config, seed_everything
+from .config import TrainConfig, save_config, save_environment, seed_everything
 
 
 def runtime(mixed_precision):
@@ -189,6 +189,7 @@ def train(data_dir, out_dir, cfg: TrainConfig):
         if re.fullmatch(r"checkpoint-\d+|best_val|final", d):
             shutil.rmtree(os.path.join(out_dir, d))
     save_config(cfg, os.path.join(out_dir, "train_config.json"))
+    save_environment(os.path.join(out_dir, "environment.json"))
     device, dtype = runtime(cfg.mixed_precision)
 
     train_items = read_folder(os.path.join(data_dir, "train"))

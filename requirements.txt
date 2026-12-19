@@ -18,3 +18,5 @@ torch-fidelity==0.3.0
 lpips==0.1.4
 opencv-contrib-python==4.11.0.86
 opencv-python-headless==4.11.0.86
+sentencepiece==0.2.0
+sacremoses==0.1.1

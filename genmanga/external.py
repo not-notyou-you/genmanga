@@ -1,5 +1,6 @@
 # genmanga/external.py
 import argparse
+import json
 import os
 
 import pandas as pd
@@ -22,6 +23,22 @@ def register(generations_csv, folder, variant, out_csv=None):
                 break
     out = pd.concat([df, pd.DataFrame(rows)], ignore_index=True)
     out.to_csv(out_csv or generations_csv, index=False)
+    return len(rows)
+
+
+def export_tasks(cases_json, out_csv, seeds=(0, 1, 2), char_ref_dir=None):
+    cases = json.load(open(cases_json))
+    base = os.path.dirname(os.path.abspath(cases_json))
+    refs = sorted(os.path.join(char_ref_dir, f) for f in os.listdir(char_ref_dir) if f.endswith(".png"))[:3] if char_ref_dir else []
+    rows = []
+    for c in cases:
+        for k, p in enumerate(c["panels"]):
+            for s in seeds:
+                ref = p["reference"] if os.path.isabs(p["reference"]) else os.path.join(base, p["reference"])
+                rows.append(dict(output_name=f"{c['id']}_p{k}_s{s}.png", case=c["id"], panel=k, seed=s,
+                                 prompt=p["description"], dialogue=p.get("dialogue", ""), pose_reference=os.path.abspath(ref),
+                                 character_images=";".join(os.path.abspath(r) for r in refs)))
+    pd.DataFrame(rows).to_csv(out_csv, index=False)
     return len(rows)
 
 

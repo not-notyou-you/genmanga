@@ -1,5 +1,6 @@
 # tests/smoke_test.py
 import json
+from dataclasses import replace
 import os
 import random
 import shutil
@@ -7,6 +8,7 @@ import sys
 import tempfile
 
 import numpy as np
+import pandas as pd
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -17,10 +19,10 @@ import make_tiny
 import genmanga.generate as G
 from genmanga.caption import caption_folder
 from genmanga.config import GenConfig, PrepConfig, TrainConfig
-from genmanga.data_prep import run as prep
+from genmanga.data_prep import merge_datasets, run as prep, write_provenance
 from genmanga.evaluate import PoseScorer, evaluate
 from genmanga.select_checkpoint import select
-from genmanga.stats import friedman, paired_tests, summarize, tradeoff
+from genmanga.stats import cross_panel_tests, friedman, paired_tests, summarize, tradeoff
 from genmanga.train_lora import train
 
 
@@ -70,6 +72,9 @@ def main(style_src, char_src, work=None):
              val_every=2, checkpoint_every=2, grad_accum=1, lr_warmup_steps=1, learning_rate=5e-2)
     s_style = train(f"{work}/data/style", f"{work}/lora_style", TrainConfig(**t))
     s_char = train(f"{work}/data/char", f"{work}/lora_char", TrainConfig(**{**t, "hflip": False}))
+    assert write_provenance(char_src, f"{work}/data/char").shape[0] > 0
+    assert merge_datasets({"style": f"{work}/data/style", "char": f"{work}/data/char"}, f"{work}/data/combined") > 0
+    train(f"{work}/data/combined", f"{work}/lora_combined", TrainConfig(**{**t, "hflip": False}))
     assert s_char["unique_captions"] > 1
 
     g = GenConfig(base_model=f"{tiny}/base", vae_model=f"{tiny}/vae", controlnet_pose=f"{tiny}/cn_pose",
@@ -85,12 +90,13 @@ def main(style_src, char_src, work=None):
     json.dump(cases, open(f"{work}/cases.json", "w"))
     g.style_lora_dir = f"{work}/lora_style/final"
     g.char_lora_dir = best["best_path"]
+    g.combined_lora_dir = f"{work}/lora_combined/final"
     g.seeds = [0, 1]
     g.gen_batch = 2
     g.page_long_side = 256
     G.gen_size = lambda aspect, area=128 * 128, mult=64: (max(64, int(round((area * aspect) ** .5 / mult) * mult)),
                                                           max(64, int(round((area / aspect) ** .5 / mult) * mult)))
-    variants = ["base", "full", "base", "full_no_detail", "full_no_char", "full_no_style", "base_cn"]
+    variants = ["base", "full", "base", "full_no_detail", "full_no_char", "full_no_style", "base_cn", "single_lora"]
     G.run_cases(f"{work}/cases.json", f"{work}/gen", g, list(dict.fromkeys(variants)), pose_detector=FakePose())
     first_base = np.asarray(Image.open(f"{work}/gen/base/c1_p0_s0.png"))
     G.run_cases(f"{work}/cases.json", f"{work}/gen_b", g, ["full", "base"], pose_detector=FakePose())
@@ -100,11 +106,29 @@ def main(style_src, char_src, work=None):
 
     res, _, _, _ = evaluate(f"{work}/gen/generations.csv", f"{work}/data/char/val", f"{work}/data/style/val",
                             f"{work}/eval", pose_scorer=PoseScorer(model_complexity=1), embedder=FakeEmbedder(),
-                            lpips_scorer=fake_lpips, distribution_fn=fake_distribution)
+                            lpips_scorer=fake_lpips, distribution_fn=fake_distribution,
+                            aesthetic_scorer=lambda imgs: np.linspace(0, 1, len(imgs)))
+    assert "anime_aesthetic" in res
+    single = res[res.variant == "single_lora"]
+    assert len(single) and "gmchar, gmstyle" in pd.read_csv(f"{work}/gen/generations.csv").query("variant == 'single_lora'").prompt.iloc[0]
+    cross = pd.read_csv(f"{work}/eval/cross_panel.csv")
+    cross_panel_tests(cross)
     summarize(res)
     paired_tests(res, "full")
     friedman(res)
     tradeoff(res)
+    from genmanga import story, strength
+    lib = os.path.join(ROOT, "examples", "pose_library")
+    if os.path.isdir(lib):
+        sres = story.run("PANEL: Raka melompat untuk smash | DIALOG: Sekarang!\nPANEL: Close-up wajah Raka | DIALOG: ここで決める！\n---\n"
+                         "PANEL: The boy lands after the smash", lib, f"{work}/story", replace(g, seeds=[0]),
+                         translator=None, pose_detector=FakePose())
+        assert [p["pose"] for p in sres["plan"]] == ["jump_spike", "face", "land_squat"]
+        assert all(os.path.exists(p) for p in sres["pages"])
+    srows = strength.run(f"{work}/cases.json", f"{work}/strength", g, multipliers=(0.0, 1.0), seeds=(0,),
+                         pose_detector=FakePose(), verbose=False)
+    assert len(srows) == 2 * 3
+    assert os.path.exists(f"{work}/gen/environment.json")
     print("SMOKE TEST PASSED", work)
     return work
 

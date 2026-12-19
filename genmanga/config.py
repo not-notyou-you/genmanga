@@ -68,11 +68,13 @@ class GenConfig:
     detailer_lora: str = "Linaqruf/anime-detailer-xl-lora"
     style_lora_dir: str = ""
     char_lora_dir: str = ""
+    combined_lora_dir: str = ""
     style_token: str = "gmstyle"
     char_token: str = "gmchar"
     w_style: float = 0.8
     w_char: float = 1.0
     w_detail: float = 0.6
+    w_combined: float = 1.0
     detail_mode: str = "second_pass"
     detail_strength: float = 0.3
     gen_batch: int = 1
@@ -114,3 +116,48 @@ def save_config(cfg, path: str):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w") as f:
         json.dump(asdict(cfg), f, indent=2)
+
+
+def _sha256(path, limit=None):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()[:limit] if limit else h.hexdigest()
+
+
+def environment_info(cfg=None):
+    import platform
+    import sys
+    from importlib import metadata
+    info = dict(python=sys.version.split()[0], platform=platform.platform(), packages={})
+    for pkg in ("torch", "diffusers", "transformers", "peft", "accelerate", "controlnet-aux", "mediapipe", "numpy",
+                "opencv-contrib-python", "scikit-image", "scikit-learn", "scipy", "torchmetrics", "lpips", "timm"):
+        try:
+            info["packages"][pkg] = metadata.version(pkg)
+        except metadata.PackageNotFoundError:
+            pass
+    try:
+        import torch
+        info["cuda"] = torch.version.cuda
+        info["gpu"] = torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
+        info["gpu_memory_gb"] = round(torch.cuda.get_device_properties(0).total_memory / 1024 ** 3, 1) if torch.cuda.is_available() else None
+    except ImportError:
+        pass
+    if cfg is not None:
+        info["config"] = asdict(cfg)
+        loras = {}
+        for k, v in asdict(cfg).items():
+            if k.endswith("_lora_dir") and v and os.path.isdir(v):
+                for f in sorted(os.listdir(v)):
+                    if f.endswith(".safetensors"):
+                        loras[f"{k}/{f}"] = _sha256(os.path.join(v, f), 16)
+        info["lora_sha256"] = loras
+    return info
+
+
+def save_environment(path, cfg=None):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(environment_info(cfg), f, indent=2, default=str)

@@ -10,7 +10,7 @@ from dataclasses import asdict
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .config import GenConfig, save_config
+from .config import GenConfig, save_config, save_environment
 
 LAYOUTS = {
     1: [(0, 0, 1, 1)],
@@ -31,6 +31,7 @@ VARIANTS = {
     "full_no_char":    dict(pose=True,  canny=True,  style=True,  char=False, detail=True),
     "full_no_detail":  dict(pose=True,  canny=True,  style=True,  char=True,  detail=False),
     "full":            dict(pose=True,  canny=True,  style=True,  char=True,  detail=True),
+    "single_lora":     dict(pose=True,  canny=True,  style=False, char=False, detail=True, combined=True),
 }
 
 
@@ -61,9 +62,9 @@ def build_prompt(desc, box, cfg, v, monochrome):
     _, _, w, h = box
     pw, ph = page_size(cfg)
     parts = []
-    if v["char"]:
+    if v["char"] or v.get("combined"):
         parts.append(cfg.char_token)
-    if v["style"]:
+    if v["style"] or v.get("combined"):
         parts.append(cfg.style_token)
     parts.append(desc.strip().rstrip("."))
     parts.append(camera_tag(w, h, pw / ph))
@@ -178,6 +179,7 @@ class GenMangaPipeline:
             torch.cuda.empty_cache()
         self.adapters = {}
         for name, path, w in (("style", cfg.style_lora_dir, cfg.w_style), ("char", cfg.char_lora_dir, cfg.w_char),
+                              ("combined", cfg.combined_lora_dir, cfg.w_combined),
                               ("detail", cfg.detailer_lora, cfg.w_detail)):
             if path:
                 self.cn.load_lora_weights(path, adapter_name=name)
@@ -223,6 +225,8 @@ class GenMangaPipeline:
         return names
 
     def panels(self, desc, ref_path, box, seeds, variant, monochrome=False):
+        import time
+        t_start = time.time()
         c = self.cfg
         v = VARIANTS[variant]
         pw, ph = page_size(c)
@@ -231,7 +235,8 @@ class GenMangaPipeline:
         ref, pose, canny = self.extractor(ref_path, size)
         joint_detail = v["detail"] and c.detail_mode == "joint"
         second_pass = v["detail"] and c.detail_mode == "second_pass" and "detail" in self.adapters
-        base_names = [n for n in ("style", "char") if v[n]] + (["detail"] if joint_detail else [])
+        base_names = [n for n in ("style", "char") if v[n]] + (["combined"] if v.get("combined") else []) \
+            + (["detail"] if joint_detail else [])
         use = []
         if v["pose"]:
             use.append((0, pose, c.cn_scale_pose))
@@ -286,11 +291,41 @@ class GenMangaPipeline:
                                          cn_pose=c.cn_scale_pose if v["pose"] else 0.0,
                                          cn_canny=c.cn_scale_canny if v["canny"] else 0.0,
                                          peak_vram_gb=round(peak, 2))))
+        per_image = (time.time() - t_start) / max(len(out), 1)
+        for _, _, meta in out:
+            meta["gen_seconds"] = round(per_image, 2)
         return out, ref, pose, canny
 
 
-def _font(size, font_path=None):
-    for f in (font_path, "DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+FONT_CANDIDATES = {
+    "latin": ["DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "C:/Windows/Fonts/arial.ttf",
+              "C:/Windows/Fonts/segoeui.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf"],
+    "ja": ["C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/msgothic.ttc", "C:/Windows/Fonts/meiryo.ttc",
+           "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+           "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc"],
+    "zh": ["C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simsun.ttc",
+           "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/System/Library/Fonts/PingFang.ttc"],
+    "ko": ["C:/Windows/Fonts/malgun.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+           "/System/Library/Fonts/AppleSDGothicNeo.ttc"],
+}
+
+
+def text_script(text):
+    for ch in text:
+        o = ord(ch)
+        if 0x3040 <= o <= 0x30FF or 0x31F0 <= o <= 0x31FF:
+            return "ja"
+        if 0xAC00 <= o <= 0xD7AF or 0x1100 <= o <= 0x11FF:
+            return "ko"
+    if any(0x4E00 <= ord(ch) <= 0x9FFF for ch in text):
+        return "zh"
+    return "latin"
+
+
+def _font(size, font_path=None, text=""):
+    script = text_script(text)
+    order = [font_path] + FONT_CANDIDATES.get(script, []) + FONT_CANDIDATES["latin"]
+    for f in order:
         if f:
             try:
                 return ImageFont.truetype(f, size)
@@ -300,41 +335,85 @@ def _font(size, font_path=None):
 
 
 def wrap_px(draw, text, font, max_w):
+    cjk = text_script(text) != "latin"
+    tokens = list(text) if cjk else text.split()
+    joiner = "" if cjk else " "
     lines, cur = [], ""
-    for word in text.split():
-        t = f"{cur} {word}".strip()
+    for tok in tokens:
+        t = (cur + joiner + tok) if cur else tok
         if draw.textlength(t, font=font) <= max_w or not cur:
             cur = t
         else:
             lines.append(cur)
-            cur = word
+            cur = tok
     if cur:
         lines.append(cur)
     return lines
 
 
-def draw_balloon(page, rect, text, font_path=None):
+def _balloon_layout(d, text, font, fs, rect):
+    l, t, r, b = rect
+    lines = wrap_px(d, text, font, int((r - l) * 0.42))
+    lh = int(fs * 1.3)
+    tw = max(d.textlength(x, font=font) for x in lines)
+    padx, pady = int(fs * 1.1), int(fs * 0.8)
+    return lines, lh, int(tw + 2 * padx), int(lh * len(lines) + 2 * pady), pady
+
+
+def place_balloon(rect, bw, bh, mask=None):
+    l, t, r, b = rect
+    mx, my = int((r - l) * 0.04), int((b - t) * 0.04)
+    cands = [(l + mx, t + my), (r - mx - bw, t + my), ((l + r - bw) // 2, t + my),
+             (l + mx, b - my - bh), (r - mx - bw, b - my - bh)]
+    cands = [(max(l, x), max(t, y)) for x, y in cands]
+    if mask is None:
+        return cands[0], None
+    m = np.asarray(mask.convert("L").resize((r - l, b - t))) > 127
+    best, best_cost = cands[0], None
+    for i, (x, y) in enumerate(cands):
+        sub = m[y - t:y - t + bh, x - l:x - l + bw]
+        cost = float(sub.mean()) if sub.size else 1.0
+        cost += 0.02 * i
+        if best_cost is None or cost < best_cost:
+            best, best_cost = (x, y), cost
+    ys, xs = np.nonzero(m)
+    head = None
+    if len(ys):
+        top = ys.min()
+        band = xs[ys <= top + max(3, int(0.08 * (b - t)))]
+        head = (l + int(band.mean()), t + int(top + 0.06 * (b - t)))
+    return best, head
+
+
+def draw_balloon(page, rect, text, font_path=None, mask=None):
     if not text:
         return
     l, t, r, b = rect
-    pw = r - l
     d = ImageDraw.Draw(page)
-    fs = max(12, pw // 22)
-    font = _font(fs, font_path)
-    lines = wrap_px(d, text, font, int(pw * 0.42))
-    lh = int(fs * 1.25)
-    tw = max(d.textlength(x, font=font) for x in lines)
-    th = lh * len(lines)
-    padx, pady = int(fs * 1.1), int(fs * 0.8)
-    x0, y0 = l + int(pw * 0.05), t + int((b - t) * 0.04)
-    box = [x0, y0, x0 + tw + 2 * padx, y0 + th + 2 * pady]
-    tail = [(box[0] + (box[2] - box[0]) * 0.35, box[3] - 4), (box[0] + (box[2] - box[0]) * 0.5, box[3] - 4),
-            (box[0] + (box[2] - box[0]) * 0.3, box[3] + fs * 1.5)]
-    d.polygon(tail, fill="white", outline="black")
+    fs = max(12, (r - l) // 22)
+    font = _font(fs, font_path, text)
+    lines, lh, bw, bh, pady = _balloon_layout(d, text, font, fs, rect)
+    (x0, y0), head = place_balloon(rect, bw, bh, mask)
+    box = [x0, y0, x0 + bw, y0 + bh]
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    if head is None:
+        tip = (box[0] + bw * 0.3, box[3] + fs * 1.5)
+    else:
+        dx, dy = head[0] - cx, head[1] - cy
+        n = max(1e-6, (dx * dx + dy * dy) ** 0.5)
+        reach = min(n, max(bw, bh) * 0.5 + fs * 2.0)
+        tip = (cx + dx / n * reach, cy + dy / n * reach)
+    ang = np.arctan2(tip[1] - cy, tip[0] - cx)
+    base_w = fs * 0.7
+    b1 = (cx + np.cos(ang + 1.57) * base_w, cy + np.sin(ang + 1.57) * base_w)
+    b2 = (cx + np.cos(ang - 1.57) * base_w, cy + np.sin(ang - 1.57) * base_w)
+    d.polygon([b1, b2, tip], fill="white", outline="black")
     d.ellipse(box, fill="white", outline="black", width=3)
+    d.polygon([((b1[0] + cx) / 2, (b1[1] + cy) / 2), ((b2[0] + cx) / 2, (b2[1] + cy) / 2),
+               ((tip[0] + cx * 3) / 4, (tip[1] + cy * 3) / 4)], fill="white")
     for i, x in enumerate(lines):
         lw = d.textlength(x, font=font)
-        d.text((box[0] + (box[2] - box[0] - lw) / 2, box[1] + pady + i * lh), x, fill="black", font=font)
+        d.text((box[0] + (bw - lw) / 2, box[1] + pady + i * lh), x, fill="black", font=font)
 
 
 def compose_page(panels, cfg, gutter=12, border=4, font_path=None):
@@ -344,24 +423,39 @@ def compose_page(panels, cfg, gutter=12, border=4, font_path=None):
     for item in panels:
         img, box = item[0], item[1]
         text = item[2] if len(item) > 2 else ""
+        mask = item[3] if len(item) > 3 else None
         x, y, w, h = box
         l, t = int(x * pw) + gutter // 2, int(y * ph) + gutter // 2
         r, b = int((x + w) * pw) - gutter // 2, int((y + h) * ph) - gutter // 2
         page.paste(cover_resize(img, (r - l, b - t)), (l, t))
-        draw_balloon(page, (l, t, r, b), text, font_path)
+        m = cover_resize(mask.convert("RGB"), (r - l, b - t)) if mask is not None else None
+        draw_balloon(page, (l, t, r, b), text, font_path, m)
         d.rectangle([l, t, r, b], outline="black", width=border)
     return page
 
 
-def run_cases(cases_json, out_dir, cfg: GenConfig, variants, monochrome=False, pose_detector=None, device=None):
+def config_fingerprint(cfg):
+    import hashlib
+    from dataclasses import asdict
+    d = {k: v for k, v in asdict(cfg).items() if k not in ("seeds", "gen_batch", "text_encoders_on_cpu", "controlnet_offload")}
+    return hashlib.md5(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def run_cases(cases_json, out_dir, cfg: GenConfig, variants, monochrome=False, pose_detector=None, device=None,
+              resume=True, verbose=True):
+    import time
     cases = json.load(open(cases_json))
     base = os.path.dirname(os.path.abspath(cases_json))
     os.makedirs(out_dir, exist_ok=True)
     cdir = os.path.join(out_dir, "_controls")
     os.makedirs(cdir, exist_ok=True)
     save_config(cfg, os.path.join(out_dir, "gen_config.json"))
-    gm = GenMangaPipeline(cfg, device=device, pose_detector=pose_detector)
+    save_environment(os.path.join(out_dir, "environment.json"), cfg)
+    fp = config_fingerprint(cfg)
+    gm = None
     rows = []
+    total = sum(len(c["panels"]) for c in cases) * len(variants) * len(cfg.seeds)
+    done, made, t0 = 0, 0, time.time()
     for case in cases:
         layout = LAYOUTS[len(case["panels"])]
         for variant in variants:
@@ -370,26 +464,68 @@ def run_cases(cases_json, out_dir, cfg: GenConfig, variants, monochrome=False, p
             pages = {s: [] for s in cfg.seeds}
             for k, (pnl, box) in enumerate(zip(case["panels"], layout)):
                 ref_path = pnl["reference"] if os.path.isabs(pnl["reference"]) else os.path.join(base, pnl["reference"])
-                results, ref, pose, canny = gm.panels(pnl["description"], ref_path, box, list(cfg.seeds), variant, monochrome)
                 stem_c = f"{case['id']}_p{k}"
-                ref.save(os.path.join(cdir, f"{stem_c}_ref.png"))
-                pose.save(os.path.join(cdir, f"{stem_c}_pose.png"))
-                canny.save(os.path.join(cdir, f"{stem_c}_canny.png"))
-                gm.extractor.masks[gm.extractor.last_key].save(os.path.join(cdir, f"{stem_c}_mask.png"))
-                for seed, img, meta in results:
-                    path = os.path.join(vdir, f"{stem_c}_s{seed}.png")
-                    img.save(path)
-                    pages[seed].append((img, box, pnl.get("dialogue", "")))
-                    rows.append(dict(case=case["id"], panel=k, seed=seed, variant=variant, image=path,
-                                     reference=os.path.join(cdir, f"{stem_c}_ref.png"),
-                                     canny=os.path.join(cdir, f"{stem_c}_canny.png"),
-                                     prompt=meta["prompt"], description=pnl["description"], meta=json.dumps(meta)))
+                cached, missing = {}, []
+                for seed in cfg.seeds:
+                    png = os.path.join(vdir, f"{stem_c}_s{seed}.png")
+                    side = png[:-4] + ".json"
+                    row = None
+                    if resume and os.path.exists(png) and os.path.exists(side):
+                        try:
+                            row = json.load(open(side))
+                        except (OSError, ValueError):
+                            row = None
+                    if row is not None and row.get("fingerprint") == fp and row.get("prompt_desc") == pnl["description"] \
+                            and row.get("variant_spec") == VARIANTS[variant] \
+                            and os.path.abspath(row.get("ref_source", "")) == os.path.abspath(ref_path):
+                        cached[seed] = row
+                    else:
+                        missing.append(seed)
+                if missing:
+                    if gm is None:
+                        gm = GenMangaPipeline(cfg, device=device, pose_detector=pose_detector)
+                    results, ref, pose, canny = gm.panels(pnl["description"], ref_path, box, missing, variant, monochrome)
+                    ref.save(os.path.join(cdir, f"{stem_c}_ref.png"))
+                    pose.save(os.path.join(cdir, f"{stem_c}_pose.png"))
+                    canny.save(os.path.join(cdir, f"{stem_c}_canny.png"))
+                    gm.extractor.masks[gm.extractor.last_key].save(os.path.join(cdir, f"{stem_c}_mask.png"))
+                    for seed, img, meta in results:
+                        path = os.path.join(vdir, f"{stem_c}_s{seed}.png")
+                        img.save(path)
+                        row = dict(case=case["id"], panel=k, seed=seed, variant=variant, image=path,
+                                   reference=os.path.join(cdir, f"{stem_c}_ref.png"),
+                                   canny=os.path.join(cdir, f"{stem_c}_canny.png"),
+                                   prompt=meta["prompt"], description=pnl["description"], meta=json.dumps(meta))
+                        with open(path[:-4] + ".json", "w") as f:
+                            json.dump(dict(row, fingerprint=fp, prompt_desc=pnl["description"], ref_source=ref_path,
+                                           variant_spec=VARIANTS[variant]), f)
+                        cached[seed] = dict(row, fingerprint=fp)
+                    made += len(results)
+                for seed in cfg.seeds:
+                    row = {key: cached[seed][key] for key in ("case", "panel", "seed", "variant", "image", "reference",
+                                                              "canny", "prompt", "description", "meta")}
+                    rows.append(row)
+                    mpath = os.path.join(cdir, f"{stem_c}_mask.png")
+                    mimg = Image.open(mpath) if os.path.exists(mpath) else None
+                    pages[seed].append((Image.open(row["image"]).convert("RGB"), box, pnl.get("dialogue", ""), mimg))
+                done += len(cfg.seeds)
+                if verbose:
+                    el = time.time() - t0
+                    eta = el / made * (total - done) if made else 0
+                    print(f"[{done}/{total}] {case['id']} panel {k} {variant}: {len(missing)} baru, "
+                          f"{len(cfg.seeds) - len(missing)} dari cache | {el / 60:.1f} mnt berjalan, sisa ~{eta / 60:.0f} mnt",
+                          flush=True)
             for seed, items in pages.items():
                 compose_page(items, cfg).save(os.path.join(vdir, f"{case['id']}_page_s{seed}.png"))
-    with open(os.path.join(out_dir, "generations.csv"), "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+    gen_csv = os.path.join(out_dir, "generations.csv")
+    keep = []
+    if os.path.exists(gen_csv):
+        with open(gen_csv, newline="") as f:
+            keep = [r for r in csv.DictReader(f) if r.get("variant") not in set(variants)]
+    with open(gen_csv, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()), extrasaction="ignore")
         w.writeheader()
-        w.writerows(rows)
+        w.writerows(keep + rows)
     return rows
 
 

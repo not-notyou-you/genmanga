@@ -7,7 +7,8 @@ import pandas as pd
 from scipy import stats
 
 METRICS = ["pose_gen_detected", "pose_acc_bbox", "pose_acc_bbox_fail0", "pck", "pck_fail0", "edge_f1", "edge_ssim", "edge_chamfer", "aes_legacy_score", "aes_contrast",
-           "aes_stroke_cv", "aes_smoothness", "clip_score", "char_dino_sim", "char_clip_sim", "lpips_to_ref"]
+           "aes_stroke_cv", "aes_smoothness", "anime_aesthetic", "detail_sharpness", "colorfulness", "rms_contrast", "clip_score", "char_dino_sim", "char_clip_sim", "lpips_to_ref"]
+UNIT = ("case", "panel")
 LOWER_IS_BETTER = {"edge_chamfer", "lpips_to_ref"}
 
 
@@ -21,10 +22,17 @@ def bootstrap_ci(x, n=5000, alpha=0.05, seed=0):
     return float(np.quantile(means, alpha / 2)), float(np.quantile(means, 1 - alpha / 2))
 
 
-def summarize(df, metrics=METRICS):
+def aggregate_units(df, unit=UNIT, metrics=METRICS):
+    cols = [m for m in metrics if m in df]
+    return df.groupby(["variant"] + list(unit), as_index=False)[cols].mean()
+
+
+def summarize(df, metrics=METRICS, unit=UNIT):
+    n_img = df.groupby("variant").size()
+    df = aggregate_units(df, unit, metrics) if unit else df
     out = []
     for v, g in df.groupby("variant"):
-        rec = dict(variant=v, n=len(g))
+        rec = dict(variant=v, n_units=len(g), n_images=int(n_img.get(v, len(g))))
         for m in metrics:
             if m not in g:
                 continue
@@ -48,8 +56,9 @@ def holm(p):
     return adj
 
 
-def paired_tests(df, reference="full", metrics=METRICS, keys=("case", "panel", "seed")):
-    keys = list(keys)
+def paired_tests(df, reference="full", metrics=METRICS, unit=UNIT):
+    keys = list(unit)
+    df = aggregate_units(df, unit, metrics)
     ref = df[df.variant == reference].set_index(keys)
     rows = []
     for v in sorted(set(df.variant) - {reference}):
@@ -73,13 +82,43 @@ def paired_tests(df, reference="full", metrics=METRICS, keys=("case", "panel", "
                              mean_ref=a.mean(), mean_variant=b.mean(), mean_diff=diff.mean(),
                              wilcoxon_W=float(w.statistic), p=float(w.pvalue), min_attainable_p=min_p, rank_biserial=float(rbc),
                              better="lower" if m in LOWER_IS_BETTER else "higher"))
-    res = pd.DataFrame(rows)
+    cols = ["reference", "variant", "metric", "n_pairs", "mean_ref", "mean_variant", "mean_diff", "wilcoxon_W", "p",
+            "min_attainable_p", "rank_biserial", "better"]
+    res = pd.DataFrame(rows, columns=cols)
+    res["p_holm"] = np.nan
+    res["significant_0.05"] = False
     if len(res):
-        res["p_holm"] = np.nan
         for m, g in res.groupby("metric"):
             res.loc[g.index, "p_holm"] = holm(g["p"].values)
         res["significant_0.05"] = res["p_holm"] < 0.05
     return res
+
+
+def cross_panel_tests(cross, reference="full"):
+    cols = ["reference", "variant", "metric", "n_pairs", "mean_ref", "mean_variant", "mean_diff", "p", "rank_biserial",
+            "p_holm", "significant_0.05"]
+    if cross is None or len(cross) == 0:
+        return pd.DataFrame(columns=cols)
+    per_case = cross.groupby(["variant", "case"], as_index=False).cross_panel_dino.mean()
+    ref = per_case[per_case.variant == reference].set_index("case").cross_panel_dino
+    rows = []
+    for v in sorted(set(per_case.variant) - {reference}):
+        b = per_case[per_case.variant == v].set_index("case").cross_panel_dino
+        common = ref.index.intersection(b.index)
+        if len(common) < 5:
+            continue
+        x, y = ref.loc[common].values, b.loc[common].values
+        if np.allclose(x, y):
+            continue
+        w = stats.wilcoxon(x, y)
+        d = x - y
+        rows.append(dict(reference=reference, variant=v, metric="cross_panel_dino", n_pairs=len(common),
+                         mean_ref=x.mean(), mean_variant=y.mean(), mean_diff=d.mean(), p=float(w.pvalue),
+                         rank_biserial=float(((d > 0).sum() - (d < 0).sum()) / max((d != 0).sum(), 1))))
+    out = pd.DataFrame(rows, columns=cols[:-2])
+    out["p_holm"] = holm(out.p.values) if len(out) else []
+    out["significant_0.05"] = out.p_holm < 0.05
+    return out
 
 
 def required_pairs(n_comparisons, alpha=0.05):
@@ -89,21 +128,24 @@ def required_pairs(n_comparisons, alpha=0.05):
     return n
 
 
-def friedman(df, metrics=METRICS, keys=("case", "panel", "seed")):
+def friedman(df, metrics=METRICS, unit=UNIT):
+    keys = list(unit)
+    df = aggregate_units(df, unit, metrics)
     rows = []
     for m in metrics:
         if m not in df:
             continue
-        wide = df.pivot_table(index=list(keys), columns="variant", values=m).dropna()
+        wide = df.pivot_table(index=keys, columns="variant", values=m).dropna()
         if wide.shape[0] < 5 or wide.shape[1] < 3 or np.allclose(wide.values, wide.values[:, :1]):
             continue
         s = stats.friedmanchisquare(*[wide[c].values for c in wide.columns])
         rows.append(dict(metric=m, n_blocks=wide.shape[0], k_variants=wide.shape[1],
                          chi2=float(s.statistic), p=float(s.pvalue)))
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=["metric", "n_blocks", "k_variants", "chi2", "p"])
 
 
-def tradeoff(df, structure=("edge_f1", "pose_acc_bbox"), aesthetic=("aes_legacy_score", "aes_contrast", "aes_stroke_cv")):
+def tradeoff(df, structure=("edge_f1", "pose_acc_bbox"), aesthetic=("aes_legacy_score", "aes_contrast", "aes_stroke_cv", "anime_aesthetic")):
+    df = aggregate_units(df)
     rows = []
     for s in structure:
         for a in aesthetic:
@@ -112,7 +154,7 @@ def tradeoff(df, structure=("edge_f1", "pose_acc_bbox"), aesthetic=("aes_legacy_
                 if len(x) > 5 and x[s].nunique() > 1 and x[a].nunique() > 1:
                     r = stats.spearmanr(x[s], x[a])
                     rows.append(dict(structure=s, aesthetic=a, n=len(x), spearman_rho=float(r.statistic), p=float(r.pvalue)))
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=["structure", "aesthetic", "n", "spearman_rho", "p"])
 
 
 def aesthetic_weight_fit(per_image, ratings_csv, components=("aes_edge_density", "aes_stroke_cv", "aes_contrast", "aes_smoothness")):

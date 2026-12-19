@@ -8,6 +8,7 @@ from dataclasses import asdict
 
 import cv2
 import numpy as np
+import pandas as pd
 from PIL import Image, ImageFilter, ImageOps
 from skimage.metrics import peak_signal_noise_ratio, structural_similarity
 from sklearn.decomposition import PCA
@@ -128,7 +129,11 @@ def run(src, dst, token, base_caption, cfg: PrepConfig):
     seed_everything(cfg.seed)
     os.makedirs(os.path.join(dst, "train"), exist_ok=True)
     os.makedirs(os.path.join(dst, "val"), exist_ok=True)
+    if not os.path.isdir(src):
+        raise FileNotFoundError(f"Folder dataset tidak ditemukan: {src}")
     paths = list_images(src)
+    if len(paths) < 10:
+        raise FileNotFoundError(f"Hanya {len(paths)} gambar di {src}. Salin dataset ke folder ini terlebih dahulu.")
     recs = []
     for p in paths:
         im = Image.open(p)
@@ -228,6 +233,21 @@ def run(src, dst, token, base_caption, cfg: PrepConfig):
     report["n_upscaled"] = sum(r["upscaled"] for r in rows)
     report["quality_vs_plain_resize"] = dict(ssim=stat(ssims), psnr_db=stat(psnrs))
     report["sharpness_before_after"] = dict(before=stat(sharp_before), after=stat(sharp_after))
+    reasons = {}
+    for reason, files in report["removed"].items():
+        for fn in files:
+            reasons.setdefault(fn, reason)
+    kept = {os.path.basename(r["file"]): r["split"] for r in rows}
+    prov = []
+    for r in recs:
+        fn = os.path.basename(r["path"])
+        prov.append(dict(file=fn, md5=r["md5"], width=r["w"], height=r["h"],
+                         status=f"dipakai ({kept[fn]})" if fn in kept else f"dibuang: {reasons.get(fn, 'lainnya')}",
+                         source_url="", creator="", license="", notes=""))
+    with open(os.path.join(dst, "provenance.csv"), "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=list(prov[0].keys()))
+        w.writeheader()
+        w.writerows(prov)
     with open(os.path.join(dst, "manifest.csv"), "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
@@ -235,6 +255,43 @@ def run(src, dst, token, base_caption, cfg: PrepConfig):
     with open(os.path.join(dst, "report.json"), "w") as f:
         json.dump(report, f, indent=2)
     return report
+
+
+def write_provenance(raw_dir, data_dir):
+    rep = json.load(open(os.path.join(data_dir, "report.json")))
+    man = pd.read_csv(os.path.join(data_dir, "manifest.csv"))
+    kept = dict(zip(man.file, man.split))
+    reasons = {}
+    for reason, files in rep["removed"].items():
+        for fn in files:
+            reasons.setdefault(fn, reason)
+    rows = []
+    for p in list_images(raw_dir):
+        fn = os.path.basename(p)
+        im = Image.open(p)
+        rows.append(dict(file=fn, md5=md5(p), width=im.width, height=im.height,
+                         status=f"dipakai ({kept[fn]})" if fn in kept else f"dibuang: {reasons.get(fn, 'lainnya')}",
+                         source_url="", creator="", license="", notes=""))
+    out = pd.DataFrame(rows)
+    out.to_csv(os.path.join(data_dir, "provenance.csv"), index=False, encoding="utf-8")
+    return out
+
+
+def merge_datasets(sources, dst):
+    import shutil
+    for split in ("train", "val"):
+        os.makedirs(os.path.join(dst, split), exist_ok=True)
+    n = 0
+    for tag, src in sources.items():
+        for split in ("train", "val"):
+            d = os.path.join(src, split)
+            if not os.path.isdir(d):
+                continue
+            for f in sorted(os.listdir(d)):
+                if f.endswith((".png", ".txt")):
+                    shutil.copy(os.path.join(d, f), os.path.join(dst, split, f"{tag}_{f}"))
+                    n += f.endswith(".png")
+    return n
 
 
 def main():
