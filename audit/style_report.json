@@ -1,0 +1,118 @@
+{
+  "source": "/home/claude/x2/dataset training",
+  "config": {
+    "target_short_side": 768,
+    "pre_blur_sigma": 0.6,
+    "unsharp_radius": 1.0,
+    "unsharp_percent": 60,
+    "unsharp_threshold": 3,
+    "autocontrast_cutoff": 1.0,
+    "dhash_size": 8,
+    "dup_hamming_threshold": 6,
+    "dup_min_corr": 0.95,
+    "min_short_side": 384,
+    "pca_variance": 0.95,
+    "hist_bins": 16,
+    "iqr_k": 1.5,
+    "val_ratio": 0.1,
+    "seed": 42
+  },
+  "n_raw": 160,
+  "removed": {
+    "exact_duplicate": [
+      "Copy of 48b.png",
+      "Copy of 96b.png"
+    ],
+    "near_duplicate": [
+      "Copy of 43b.png",
+      "Copy of 65b.png"
+    ],
+    "low_resolution": [
+      "Copy of 106b.png",
+      "Copy of 24b.png",
+      "Copy of 33b.png",
+      "Copy of 34b.png",
+      "Copy of 35b.png",
+      "Copy of 52b.png",
+      "Copy of 53b.png",
+      "Copy of 58b.png",
+      "Copy of 59b.png",
+      "Copy of 70b.png",
+      "Copy of 74b.png",
+      "Copy of 91b.png",
+      "Copy of 95b.png",
+      "Copy of 9b.png"
+    ],
+    "sharpness_outlier": [
+      "Copy of 157b.png",
+      "Copy of 158b.png",
+      "Copy of 57b.png",
+      "Copy of 69b.png"
+    ],
+    "color_outlier": [
+      "Copy of 100b.png",
+      "Copy of 145b.png",
+      "Copy of 156b.png",
+      "Copy of 16b.png",
+      "Copy of 61b.png",
+      "Copy of 68b.png"
+    ]
+  },
+  "near_duplicate_pairs": [
+    {
+      "a": "Copy of 41b.png",
+      "b": "Copy of 43b.png",
+      "hamming": 0
+    },
+    {
+      "a": "Copy of 62b.png",
+      "b": "Copy of 65b.png",
+      "hamming": 3
+    }
+  ],
+  "sharpness": {
+    "metric": "log Laplacian variance at 512px short side",
+    "lower": 2.970554646352133,
+    "upper": 8.103787944887623,
+    "median_raw": 260.39397268668426
+  },
+  "pca": {
+    "features": "RGB histogram 16 bins x 3 channels, standardized",
+    "n_components": 25,
+    "explained_variance": 0.9546830528265606,
+    "distance": "Mahalanobis in PCA space",
+    "threshold": 8.831899912958807
+  },
+  "n_final": 132,
+  "n_train": 119,
+  "n_val": 13,
+  "n_upscaled": 132,
+  "quality_vs_plain_resize": {
+    "ssim": {
+      "mean": 0.9282228816496457,
+      "std": 0.03456069347465453,
+      "min": 0.7883751812244991,
+      "max": 0.992596764489378
+    },
+    "psnr_db": {
+      "mean": 23.38977619701612,
+      "std": 4.704691324007838,
+      "min": 13.127283738714084,
+      "max": 38.91983948065599
+    }
+  },
+  "sharpness_before_after": {
+    "before": {
+      "mean": 392.45720949939584,
+      "std": 351.1482910227773,
+      "min": 21.197809337730824,
+      "max": 2006.8345806920706
+    },
+    "after": {
+      "mean": 855.2426764391294,
+      "std": 773.8289308362735,
+      "min": 32.88679294763765,
+      "max": 5139.121058706075
+    }
+  }
+}

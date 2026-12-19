@@ -1,0 +1,114 @@
+{
+  "source": "/home/claude/x1/character_dataset",
+  "config": {
+    "target_short_side": 768,
+    "pre_blur_sigma": 0.6,
+    "unsharp_radius": 1.0,
+    "unsharp_percent": 60,
+    "unsharp_threshold": 3,
+    "autocontrast_cutoff": 1.0,
+    "dhash_size": 8,
+    "dup_hamming_threshold": 6,
+    "dup_min_corr": 0.95,
+    "min_short_side": 384,
+    "pca_variance": 0.95,
+    "hist_bins": 16,
+    "iqr_k": 1.5,
+    "val_ratio": 0.1,
+    "seed": 42
+  },
+  "n_raw": 100,
+  "removed": {
+    "exact_duplicate": [],
+    "near_duplicate": [
+      "49.png",
+      "51.png",
+      "77.png",
+      "94.png",
+      "99.png"
+    ],
+    "low_resolution": [],
+    "sharpness_outlier": [
+      "63.png"
+    ],
+    "color_outlier": [
+      "13.png",
+      "16.png",
+      "20.png",
+      "21.png",
+      "3.png"
+    ]
+  },
+  "near_duplicate_pairs": [
+    {
+      "a": "15.png",
+      "b": "49.png",
+      "hamming": 0
+    },
+    {
+      "a": "28.png",
+      "b": "51.png",
+      "hamming": 1
+    },
+    {
+      "a": "39.png",
+      "b": "99.png",
+      "hamming": 1
+    },
+    {
+      "a": "4.png",
+      "b": "77.png",
+      "hamming": 4
+    },
+    {
+      "a": "86.png",
+      "b": "94.png",
+      "hamming": 1
+    }
+  ],
+  "sharpness": {
+    "metric": "log Laplacian variance at 512px short side",
+    "lower": 3.978216106340687,
+    "upper": 8.069133184835598,
+    "median_raw": 468.72554777166806
+  },
+  "pca": {
+    "features": "RGB histogram 16 bins x 3 channels, standardized",
+    "n_components": 18,
+    "explained_variance": 0.9510409077197879,
+    "distance": "Mahalanobis in PCA space",
+    "threshold": 8.529386364993357
+  },
+  "n_final": 89,
+  "n_train": 82,
+  "n_val": 7,
+  "n_upscaled": 89,
+  "quality_vs_plain_resize": {
+    "ssim": {
+      "mean": 0.9265425656909743,
+      "std": 0.046257395714821514,
+      "min": 0.7822482477795439,
+      "max": 0.9924776197864329
+    },
+    "psnr_db": {
+      "mean": 26.80592913609099,
+      "std": 3.733334133898759,
+      "min": 20.393367468126378,
+      "max": 40.885954845342155
+    }
+  },
+  "sharpness_before_after": {
+    "before": {
+      "mean": 527.2643188173864,
+      "std": 360.5434246855666,
+      "min": 58.71161022683373,
+      "max": 1915.2319464774337
+    },
+    "after": {
+      "mean": 639.9998203129164,
+      "std": 380.64637905713863,
+      "min": 80.52612065755238,
+      "max": 1759.208322184844
+    }
+  }
+}
