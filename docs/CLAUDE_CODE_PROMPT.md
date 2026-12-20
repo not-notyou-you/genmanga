@@ -65,6 +65,13 @@ Langkah:
 5. Jangan menjalankan tahap berat (training, generasi, evaluasi) sendiri. Saya yang menjalankannya. Kamu boleh menjalankan smoke test dan pengecekan ringan.
 6. Hasil yang sudah ada di `runs/` jangan dihapus atau ditimpa tanpa izin.
 7. Jawab dalam Bahasa Indonesia.
+8. Tes tidak boleh mengganti fungsi atau variabel modul secara global (monkeypatch), karena notebook menjalankan smoke test di kernel yang sama. Semua penyesuaian untuk tes lewat field `GenConfig` (misalnya `gen_area`, `min_gen_side`).
+9. Semua `open()` file teks wajib memakai `encoding="utf-8"` (Windows default cp1252).
+10. Alur kerja: kode diubah di laptop, user commit/push sendiri, lalu pull dan menjalankan notebook di PC kantor (Jupyter). Claude tidak commit/push.
+
+## 5b. Riwayat insiden
+
+- 20 Des 2026: smoke test mengganti `generate.gen_size` menjadi ±128 px secara global. Run lengkap sesudahnya (4b, 5, 5b, 5c, 7–9) menghasilkan gambar gumpalan warna dan tidak valid. Diperbaiki: ukuran lewat `GenConfig.gen_area`, pagar `min_gen_side=512` di `panel_size`, resume di `run_cases`/`strength`/`baselines` hanya memakai ulang gambar dengan fingerprint dan ukuran yang cocok, smoke test memuat uji regresinya. Checkpoint terpilih run itu: style 1000, karakter 1400, gabungan 200.
 
 ## 6. Risiko yang belum teruji di GPU (perhatikan bila error)
 

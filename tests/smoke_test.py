@@ -78,7 +78,8 @@ def main(style_src, char_src, work=None):
     assert s_char["unique_captions"] > 1
 
     g = GenConfig(base_model=f"{tiny}/base", vae_model=f"{tiny}/vae", controlnet_pose=f"{tiny}/cn_pose",
-                  controlnet_canny=f"{tiny}/cn_canny", detailer_lora=f"{work}/lora_char/final", steps=4)
+                  controlnet_canny=f"{tiny}/cn_canny", detailer_lora=f"{work}/lora_char/final", steps=4,
+                  gen_area=128 * 128, min_gen_side=64)
     _, best = select(f"{work}/lora_char", f"{work}/data/char/val", "gmchar", ["standing", "jumping"], g,
                      FakeEmbedder(), size=(64, 64), out_csv=f"{work}/lora_char/checkpoint_selection.csv")
     assert os.path.isdir(best["best_path"])
@@ -87,20 +88,28 @@ def main(style_src, char_src, work=None):
     cases = [{"id": "c1", "panels": [{"description": "a boy spiking a ball", "reference": os.path.join(char_src, refs[0]), "dialogue": "Sekarang!"},
                                      {"description": "close-up face", "reference": os.path.join(char_src, refs[1]), "dialogue": ""},
                                      {"description": "landing", "reference": os.path.join(char_src, refs[0]), "dialogue": "Masuk!"}]}]
-    json.dump(cases, open(f"{work}/cases.json", "w"))
+    json.dump(cases, open(f"{work}/cases.json", "w", encoding="utf-8"))
     g.style_lora_dir = f"{work}/lora_style/final"
     g.char_lora_dir = best["best_path"]
     g.combined_lora_dir = f"{work}/lora_combined/final"
     g.seeds = [0, 1]
     g.gen_batch = 2
     g.page_long_side = 256
-    G.gen_size = lambda aspect, area=128 * 128, mult=64: (max(64, int(round((area * aspect) ** .5 / mult) * mult)),
-                                                          max(64, int(round((area / aspect) ** .5 / mult) * mult)))
     variants = ["base", "full", "base", "full_no_detail", "full_no_char", "full_no_style", "base_cn", "single_lora"]
     G.run_cases(f"{work}/cases.json", f"{work}/gen", g, list(dict.fromkeys(variants)), pose_detector=FakePose())
     first_base = np.asarray(Image.open(f"{work}/gen/base/c1_p0_s0.png"))
     G.run_cases(f"{work}/cases.json", f"{work}/gen_b", g, ["full", "base"], pose_detector=FakePose())
     assert np.array_equal(first_base, np.asarray(Image.open(f"{work}/gen_b/base/c1_p0_s0.png"))), "adapter leak"
+    assert Image.open(f"{work}/gen/base/c1_p0_s0.png").size == G.panel_size(g, G.LAYOUTS[3][0])
+    g_big = replace(g, gen_area=192 * 192)
+    G.run_cases(f"{work}/cases.json", f"{work}/gen_b", g_big, ["base"], pose_detector=FakePose(), verbose=False)
+    assert Image.open(f"{work}/gen_b/base/c1_p0_s0.png").size == G.panel_size(g_big, G.LAYOUTS[3][0]), "stale resume"
+    assert min(G.panel_size(GenConfig(), G.LAYOUTS[3][0])) >= 512
+    try:
+        G.panel_size(replace(GenConfig(), gen_area=128 * 128), G.LAYOUTS[3][0])
+        raise AssertionError("min_gen_side guard")
+    except ValueError:
+        pass
     full = np.asarray(Image.open(f"{work}/gen/full/c1_p0_s0.png")).astype(float)
     assert np.abs(full - first_base).mean() > 0, "LoRA had no effect"
 

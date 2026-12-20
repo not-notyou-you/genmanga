@@ -27,7 +27,7 @@ def register(generations_csv, folder, variant, out_csv=None):
 
 
 def export_tasks(cases_json, out_csv, seeds=(0, 1, 2), char_ref_dir=None):
-    cases = json.load(open(cases_json))
+    cases = json.load(open(cases_json, encoding="utf-8"))
     base = os.path.dirname(os.path.abspath(cases_json))
     refs = sorted(os.path.join(char_ref_dir, f) for f in os.listdir(char_ref_dir) if f.endswith(".png"))[:3] if char_ref_dir else []
     rows = []

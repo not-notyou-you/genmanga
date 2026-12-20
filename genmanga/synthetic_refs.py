@@ -328,7 +328,7 @@ def build_library(out_dir, aspects=LIBRARY_ASPECTS, long_side=768):
             else:
                 render(name, W, H, path=os.path.join(out_dir, f))
             index.append(dict(pose=name, aspect=a, file=f))
-    with open(os.path.join(out_dir, "index.json"), "w") as fh:
+    with open(os.path.join(out_dir, "index.json"), "w", encoding="utf-8") as fh:
         json.dump(index, fh, indent=1)
     return index
 
@@ -343,11 +343,11 @@ def build_all(examples_dir, model_complexity=1):
     build_library(os.path.join(examples_dir, "pose_library"))
     lib = os.path.join(examples_dir, "pose_library")
     res = {r["file"]: r for r in check(lib, model_complexity)}
-    idx = json.load(open(os.path.join(lib, "index.json")))
+    idx = json.load(open(os.path.join(lib, "index.json"), encoding="utf-8"))
     for e in idx:
         e["detected"] = bool(res[e["file"]]["detected"])
         e["visible_joints"] = res[e["file"]]["visible"]
-    with open(os.path.join(lib, "index.json"), "w") as fh:
+    with open(os.path.join(lib, "index.json"), "w", encoding="utf-8") as fh:
         json.dump(idx, fh, indent=1)
     refs = check(os.path.join(examples_dir, "refs_synthetic"), model_complexity)
     return refs, idx
@@ -367,7 +367,7 @@ def build(out_dir, cases_json):
                               dialogue=dialog, pose=pose))
         out.append(dict(id=cid, panels=items))
     if cases_json:
-        with open(cases_json, "w") as f:
+        with open(cases_json, "w", encoding="utf-8") as f:
             json.dump(out, f, indent=2)
     return out
 

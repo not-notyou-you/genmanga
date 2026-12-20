@@ -93,6 +93,8 @@ class GenConfig:
     guidance: float = 6.0
     clip_skip: int = 2
     page_long_side: int = 1024
+    gen_area: int = 1024 * 1024
+    min_gen_side: int = 512
     seeds: List[int] = field(default_factory=lambda: [0, 1, 2, 3, 4])
     negative_prompt: str = (
         "lowres, bad anatomy, bad hands, extra digits, fewer digits, cropped, "
@@ -114,7 +116,7 @@ def seed_everything(seed: int):
 
 def save_config(cfg, path: str):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(asdict(cfg), f, indent=2)
 
 
@@ -159,5 +161,5 @@ def environment_info(cfg=None):
 
 def save_environment(path, cfg=None):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(environment_info(cfg), f, indent=2, default=str)

@@ -9,7 +9,7 @@ import pandas as pd
 from PIL import Image
 
 from .config import GenConfig
-from .generate import LAYOUTS, build_prompt, gen_size, page_size
+from .generate import LAYOUTS, build_prompt, config_fingerprint, panel_size, size_matches
 
 BASELINES = {
     "sota_t2i_adapter": dict(kind="t2i", adapter="TencentARC/t2i-adapter-openpose-sdxl-1.0", scale=0.9,
@@ -22,6 +22,18 @@ BASELINES = {
 }
 
 NO_LORA = dict(pose=True, canny=False, style=False, char=False, detail=False)
+
+
+def _reusable(path, size, fp):
+    side = path[:-4] + ".json"
+    if not (os.path.exists(path) and os.path.exists(side)):
+        return False
+    try:
+        with open(side, encoding="utf-8") as f:
+            meta = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return meta.get("fingerprint") == fp and size_matches(meta, size)
 
 
 def _free():
@@ -70,7 +82,8 @@ def run(cases_json, gen_dir, cfg: GenConfig, names=None, char_ref_image=None, de
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     dtype = torch.float16 if device == "cuda" else torch.float32
     names = names or list(BASELINES)
-    cases = json.load(open(cases_json))
+    fp = config_fingerprint(cfg)
+    cases = json.load(open(cases_json, encoding="utf-8"))
     cdir = os.path.join(gen_dir, "_controls")
     gen_csv = os.path.join(gen_dir, "generations.csv")
     old = pd.read_csv(gen_csv) if os.path.exists(gen_csv) else pd.DataFrame()
@@ -88,14 +101,17 @@ def run(cases_json, gen_dir, cfg: GenConfig, names=None, char_ref_image=None, de
                     pose_path = os.path.join(cdir, f"{stem_c}_pose.png")
                     if not os.path.exists(pose_path):
                         raise FileNotFoundError(f"{pose_path} belum ada: jalankan run_cases dulu")
-                    pw, ph = page_size(cfg)
-                    size = gen_size((box[2] * pw) / (box[3] * ph))
-                    pose = Image.open(pose_path).convert("RGB").resize(size)
+                    size = panel_size(cfg, box)
+                    pose = Image.open(pose_path).convert("RGB")
+                    if min(pose.size) < cfg.min_gen_side:
+                        raise ValueError(f"{pose_path} berukuran {pose.size}, lebih kecil dari min_gen_side: jalankan ulang run_cases")
+                    pose = pose.resize(size)
                     prompt = build_prompt(pnl["description"], box, cfg, NO_LORA, False)
                     for seed in cfg.seeds:
                         path = os.path.join(vdir, f"{stem_c}_s{seed}.png")
-                        meta = dict(variant=name, seed=seed, prompt=prompt, size=size, baseline=spec["label"])
-                        if not os.path.exists(path):
+                        meta = dict(variant=name, seed=seed, prompt=prompt, size=size, baseline=spec["label"],
+                                    fingerprint=fp)
+                        if not _reusable(path, size, fp):
                             if pipe is None:
                                 pipe = _load(name, spec, cfg, device, dtype)
                             t = time.time()
@@ -111,10 +127,10 @@ def run(cases_json, gen_dir, cfg: GenConfig, names=None, char_ref_image=None, de
                                 img = pipe(image=pose, controlnet_conditioning_scale=spec["pose_scale"], **common).images[0]
                             img.save(path)
                             meta["gen_seconds"] = round(time.time() - t, 2)
-                            json.dump(meta, open(path[:-4] + ".json", "w"))
+                            json.dump(meta, open(path[:-4] + ".json", "w", encoding="utf-8"))
                             made += 1
-                        elif os.path.exists(path[:-4] + ".json"):
-                            meta = json.load(open(path[:-4] + ".json"))
+                        else:
+                            meta = json.load(open(path[:-4] + ".json", encoding="utf-8"))
                         rows.append(dict(case=case["id"], panel=k, seed=seed, variant=name, image=path,
                                          reference=os.path.join(cdir, f"{stem_c}_ref.png"),
                                          canny=os.path.join(cdir, f"{stem_c}_canny.png"),

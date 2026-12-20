@@ -210,7 +210,7 @@ def run(src, dst, token, base_caption, cfg: PrepConfig):
         stem = os.path.splitext(os.path.basename(r["path"]))[0].replace(" ", "_")
         op = os.path.join(dst, split, f"{stem}.png")
         out.save(op)
-        with open(os.path.join(dst, split, f"{stem}.txt"), "w") as f:
+        with open(os.path.join(dst, split, f"{stem}.txt"), "w", encoding="utf-8") as f:
             f.write(f"{token}, {base_caption}")
         sb, sa = laplacian_var(r["img"]), laplacian_var(out)
         ssims.append(s)
@@ -248,17 +248,17 @@ def run(src, dst, token, base_caption, cfg: PrepConfig):
         w = csv.DictWriter(f, fieldnames=list(prov[0].keys()))
         w.writeheader()
         w.writerows(prov)
-    with open(os.path.join(dst, "manifest.csv"), "w", newline="") as f:
+    with open(os.path.join(dst, "manifest.csv"), "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
-    with open(os.path.join(dst, "report.json"), "w") as f:
+    with open(os.path.join(dst, "report.json"), "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
     return report
 
 
 def write_provenance(raw_dir, data_dir):
-    rep = json.load(open(os.path.join(data_dir, "report.json")))
+    rep = json.load(open(os.path.join(data_dir, "report.json"), encoding="utf-8"))
     man = pd.read_csv(os.path.join(data_dir, "manifest.csv"))
     kept = dict(zip(man.file, man.split))
     reasons = {}

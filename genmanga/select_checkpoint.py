@@ -21,7 +21,7 @@ def list_checkpoints(lora_root):
     if os.path.isdir(os.path.join(lora_root, "final")):
         last = out[-1][0] if out else 0
         cfg_path = os.path.join(lora_root, "train_config.json")
-        steps = json.load(open(cfg_path))["max_train_steps"] if os.path.exists(cfg_path) else last + 1
+        steps = json.load(open(cfg_path, encoding="utf-8"))["max_train_steps"] if os.path.exists(cfg_path) else last + 1
         if steps != last:
             out.append((steps, os.path.join(lora_root, "final")))
     return out
@@ -37,6 +37,8 @@ def select(lora_root, ref_dir, token, probe_prompts, cfg: GenConfig, embedder, s
            w_identity=0.5, w_prompt=0.5, device=None, out_csv=None):
     import torch
     from diffusers import AutoencoderKL, StableDiffusionXLPipeline
+    if min(size) < cfg.min_gen_side:
+        raise ValueError(f"ukuran {size} di bawah min_gen_side={cfg.min_gen_side}")
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     dtype = torch.float16 if device == "cuda" else torch.float32
     vae = AutoencoderKL.from_pretrained(cfg.vae_model, torch_dtype=dtype)
@@ -84,7 +86,7 @@ def main():
     ap.add_argument("--prompts", required=True)
     a = ap.parse_args()
     from .evaluate import Embedder
-    prompts = [l.strip() for l in open(a.prompts) if l.strip()]
+    prompts = [l.strip() for l in open(a.prompts, encoding="utf-8") if l.strip()]
     df, best = select(a.lora_root, a.ref_dir, a.token, prompts, GenConfig(), Embedder(),
                       out_csv=os.path.join(a.lora_root, "checkpoint_selection.csv"))
     print(df.to_string())

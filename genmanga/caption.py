@@ -53,11 +53,11 @@ def caption_folder(data_dir, token, tagger, constant_ratio=0.8, max_tags=20, kee
     constant = sorted(t for t, c in freq.items() if c / n >= constant_ratio and t not in keep_always)
     for f in files:
         variable = [t for t in tags[f] if t not in constant][:max_tags]
-        with open(os.path.splitext(f)[0] + ".txt", "w") as fh:
+        with open(os.path.splitext(f)[0] + ".txt", "w", encoding="utf-8") as fh:
             fh.write(", ".join([token] + variable))
     report = dict(token=token, n_images=len(files), constant_ratio=constant_ratio,
                   absorbed_by_token=constant, top_variable_tags=[t for t, _ in freq.most_common(40) if t not in constant][:25])
-    with open(os.path.join(data_dir, "caption_report.json"), "w") as fh:
+    with open(os.path.join(data_dir, "caption_report.json"), "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=2)
     return report
 

@@ -46,6 +46,20 @@ def gen_size(aspect, area=1024 * 1024, mult=64):
     return int(round(w / mult) * mult), int(round(h / mult) * mult)
 
 
+def panel_size(cfg, box):
+    pw, ph = page_size(cfg)
+    size = gen_size((box[2] * pw) / (box[3] * ph), area=cfg.gen_area)
+    if min(size) < cfg.min_gen_side:
+        raise ValueError(f"ukuran generasi {size} di bawah min_gen_side={cfg.min_gen_side} "
+                         f"(gen_area={cfg.gen_area}); periksa GenConfig")
+    return tuple(size)
+
+
+def size_matches(meta, size):
+    s = meta.get("size") if isinstance(meta, dict) else None
+    return s is not None and tuple(int(v) for v in s) == tuple(size)
+
+
 def camera_tag(w, h, page_aspect=1 / 1.4142):
     area = w * h
     aspect = (w / h) * page_aspect
@@ -229,8 +243,7 @@ class GenMangaPipeline:
         t_start = time.time()
         c = self.cfg
         v = VARIANTS[variant]
-        pw, ph = page_size(c)
-        size = gen_size((box[2] * pw) / (box[3] * ph))
+        size = panel_size(c, box)
         prompt = build_prompt(desc, box, c, v, monochrome)
         ref, pose, canny = self.extractor(ref_path, size)
         joint_detail = v["detail"] and c.detail_mode == "joint"
@@ -444,7 +457,7 @@ def config_fingerprint(cfg):
 def run_cases(cases_json, out_dir, cfg: GenConfig, variants, monochrome=False, pose_detector=None, device=None,
               resume=True, verbose=True):
     import time
-    cases = json.load(open(cases_json))
+    cases = json.load(open(cases_json, encoding="utf-8"))
     base = os.path.dirname(os.path.abspath(cases_json))
     os.makedirs(out_dir, exist_ok=True)
     cdir = os.path.join(out_dir, "_controls")
@@ -465,6 +478,7 @@ def run_cases(cases_json, out_dir, cfg: GenConfig, variants, monochrome=False, p
             for k, (pnl, box) in enumerate(zip(case["panels"], layout)):
                 ref_path = pnl["reference"] if os.path.isabs(pnl["reference"]) else os.path.join(base, pnl["reference"])
                 stem_c = f"{case['id']}_p{k}"
+                expected = panel_size(cfg, box)
                 cached, missing = {}, []
                 for seed in cfg.seeds:
                     png = os.path.join(vdir, f"{stem_c}_s{seed}.png")
@@ -472,12 +486,13 @@ def run_cases(cases_json, out_dir, cfg: GenConfig, variants, monochrome=False, p
                     row = None
                     if resume and os.path.exists(png) and os.path.exists(side):
                         try:
-                            row = json.load(open(side))
+                            row = json.load(open(side, encoding="utf-8"))
                         except (OSError, ValueError):
                             row = None
                     if row is not None and row.get("fingerprint") == fp and row.get("prompt_desc") == pnl["description"] \
                             and row.get("variant_spec") == VARIANTS[variant] \
-                            and os.path.abspath(row.get("ref_source", "")) == os.path.abspath(ref_path):
+                            and os.path.abspath(row.get("ref_source", "")) == os.path.abspath(ref_path) \
+                            and size_matches(json.loads(row.get("meta") or "{}"), expected):
                         cached[seed] = row
                     else:
                         missing.append(seed)
@@ -496,7 +511,7 @@ def run_cases(cases_json, out_dir, cfg: GenConfig, variants, monochrome=False, p
                                    reference=os.path.join(cdir, f"{stem_c}_ref.png"),
                                    canny=os.path.join(cdir, f"{stem_c}_canny.png"),
                                    prompt=meta["prompt"], description=pnl["description"], meta=json.dumps(meta))
-                        with open(path[:-4] + ".json", "w") as f:
+                        with open(path[:-4] + ".json", "w", encoding="utf-8") as f:
                             json.dump(dict(row, fingerprint=fp, prompt_desc=pnl["description"], ref_source=ref_path,
                                            variant_spec=VARIANTS[variant]), f)
                         cached[seed] = dict(row, fingerprint=fp)
@@ -520,9 +535,9 @@ def run_cases(cases_json, out_dir, cfg: GenConfig, variants, monochrome=False, p
     gen_csv = os.path.join(out_dir, "generations.csv")
     keep = []
     if os.path.exists(gen_csv):
-        with open(gen_csv, newline="") as f:
+        with open(gen_csv, newline="", encoding="utf-8") as f:
             keep = [r for r in csv.DictReader(f) if r.get("variant") not in set(variants)]
-    with open(gen_csv, "w", newline="") as f:
+    with open(gen_csv, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()), extrasaction="ignore")
         w.writeheader()
         w.writerows(keep + rows)

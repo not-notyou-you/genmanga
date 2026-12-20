@@ -116,7 +116,7 @@ def choose_pose(text_en, text_src=""):
 
 
 def pick_reference(library_dir, pose, aspect):
-    index = json.load(open(os.path.join(library_dir, "index.json")))
+    index = json.load(open(os.path.join(library_dir, "index.json"), encoding="utf-8"))
     cands = [e for e in index if e["pose"] == pose and (e.get("detected", True) or pose == "face")]
     if not cands:
         cands = [e for e in index if e["pose"] == "stand_ready"]

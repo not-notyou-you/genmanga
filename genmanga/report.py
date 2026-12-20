@@ -115,7 +115,7 @@ def show_samples(data_dir, n=8, title=None):
     items = []
     for i in pick:
         cap_path = os.path.splitext(files[i])[0] + ".txt"
-        cap = open(cap_path).read().strip() if os.path.exists(cap_path) else ""
+        cap = open(cap_path, encoding="utf-8", errors="replace").read().strip() if os.path.exists(cap_path) else ""
         items.append((files[i], (cap[:60] + "…") if len(cap) > 60 else cap))
     _title(title or f"Contoh data: {os.path.basename(data_dir)}")
     _imgs(items, ncols=4)
@@ -159,7 +159,7 @@ def show_training(root):
         ax.legend()
         summ_path = os.path.join(root, name, "summary.json")
         if os.path.exists(summ_path):
-            s = json.load(open(summ_path))
+            s = json.load(open(summ_path, encoding="utf-8"))
             c = s.get("config", {})
             rows.append({"LoRA": label, "Gambar train": s.get("n_train"), "Gambar val": s.get("n_val"),
                          "Caption unik": s.get("unique_captions"), "Parameter dilatih": f"{s.get('trainable_params', 0):,}",

@@ -38,7 +38,7 @@ def read_folder(folder):
     for f in sorted(os.listdir(folder)):
         if f.lower().endswith(".png"):
             txt = os.path.join(folder, os.path.splitext(f)[0] + ".txt")
-            cap = open(txt).read().strip() if os.path.exists(txt) else ""
+            cap = open(txt, encoding="utf-8", errors="replace").read().strip() if os.path.exists(txt) else ""
             items.append((os.path.join(folder, f), cap))
     return items
 
@@ -227,7 +227,7 @@ def train(data_dir, out_dir, cfg: TrainConfig):
                              num_warmup_steps=cfg.lr_warmup_steps, num_training_steps=cfg.max_train_steps)
     scaler = torch.amp.GradScaler("cuda", enabled=device == "cuda" and dtype == torch.float16)
 
-    log = open(os.path.join(out_dir, "log.csv"), "w", newline="")
+    log = open(os.path.join(out_dir, "log.csv"), "w", newline="", encoding="utf-8")
     writer = csv.writer(log)
     writer.writerow(["step", "train_loss", "val_loss", "lr", "grad_norm"])
     best_val, best_step = math.inf, -1
@@ -278,7 +278,7 @@ def train(data_dir, out_dir, cfg: TrainConfig):
     summary = dict(trainable_params=sum(p.numel() for p in params), n_train=len(train_items), n_val=len(val_items),
                    unique_captions=len(cap_cache), best_val_loss=best_val, best_val_step=best_step,
                    device=device, config=asdict(cfg))
-    with open(os.path.join(out_dir, "summary.json"), "w") as f:
+    with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
     del unet
     if device == "cuda":

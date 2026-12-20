@@ -19,8 +19,8 @@ def tokenizer(path):
         vocab[c + "</w>"] = len(vocab)
     vocab["<|startoftext|>"] = len(vocab)
     vocab["<|endoftext|>"] = len(vocab)
-    json.dump(vocab, open(os.path.join(path, "vocab.json"), "w"))
-    open(os.path.join(path, "merges.txt"), "w").write("#version: 0.2\n")
+    json.dump(vocab, open(os.path.join(path, "vocab.json"), "w", encoding="utf-8"))
+    open(os.path.join(path, "merges.txt"), "w", encoding="utf-8").write("#version: 0.2\n")
     tok = CLIPTokenizer(os.path.join(path, "vocab.json"), os.path.join(path, "merges.txt"), pad_token="<|endoftext|>")
     tok.model_max_length = 77
     return tok
