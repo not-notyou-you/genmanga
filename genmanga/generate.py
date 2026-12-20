@@ -96,6 +96,67 @@ def cover_resize(img, size):
     return img.crop((l, t, l + tw, t + th))
 
 
+OPENPOSE_FROM_MEDIAPIPE = [0, None, 12, 14, 16, 11, 13, 15, 24, 26, 28, 23, 25, 27, 5, 2, 8, 7]
+OPENPOSE_LIMBS = [(1, 2), (1, 5), (2, 3), (3, 4), (5, 6), (6, 7), (1, 8), (8, 9), (9, 10), (1, 11), (11, 12), (12, 13),
+                  (1, 0), (0, 14), (14, 16), (0, 15), (15, 17)]
+OPENPOSE_COLORS = [(255, 0, 0), (255, 85, 0), (255, 170, 0), (255, 255, 0), (170, 255, 0), (85, 255, 0), (0, 255, 0),
+                   (0, 255, 85), (0, 255, 170), (0, 255, 255), (0, 170, 255), (0, 85, 255), (0, 0, 255), (85, 0, 255),
+                   (170, 0, 255), (255, 0, 255), (255, 0, 170), (255, 0, 85)]
+
+
+def draw_openpose(points, size):
+    import cv2
+    w, h = size
+    canvas = np.zeros((h, w, 3), np.uint8)
+    stick = max(4, round(4 * max(size) / 512))
+    for k, (i, j) in enumerate(OPENPOSE_LIMBS):
+        if points[i] is None or points[j] is None:
+            continue
+        (x1, y1), (x2, y2) = points[i], points[j]
+        length = float(np.hypot(x2 - x1, y2 - y1))
+        angle = float(np.degrees(np.arctan2(y2 - y1, x2 - x1)))
+        poly = cv2.ellipse2Poly((int((x1 + x2) / 2), int((y1 + y2) / 2)), (int(length / 2), stick), int(angle), 0, 360, 1)
+        layer = canvas.copy()
+        cv2.fillConvexPoly(layer, poly, OPENPOSE_COLORS[k])
+        canvas = cv2.addWeighted(canvas, 0.4, layer, 0.6, 0)
+    for k, p in enumerate(points):
+        if p is not None:
+            cv2.circle(canvas, (int(p[0]), int(p[1])), stick, OPENPOSE_COLORS[k], -1)
+    return Image.fromarray(canvas)
+
+
+def mediapipe_landmarks(img):
+    try:
+        import mediapipe as mp
+        with mp.solutions.pose.Pose(static_image_mode=True, model_complexity=2, enable_segmentation=True,
+                                    min_detection_confidence=0.3) as det:
+            return det.process(np.asarray(img))
+    except Exception:
+        return None
+
+
+def openpose_from_mediapipe(result, size, vis_thr=0.5):
+    if result is None or result.pose_landmarks is None:
+        return None
+    w, h = size
+    lm = result.pose_landmarks.landmark
+    pts = []
+    for m in OPENPOSE_FROM_MEDIAPIPE:
+        if m is None:
+            a, b = lm[11], lm[12]
+            ok = a.visibility > vis_thr and b.visibility > vis_thr
+            pts.append(((a.x + b.x) / 2 * w, (a.y + b.y) / 2 * h) if ok else None)
+        else:
+            pts.append((lm[m].x * w, lm[m].y * h) if lm[m].visibility > vis_thr else None)
+    if sum(p is not None for p in pts) < 6:
+        return None
+    return draw_openpose(pts, size)
+
+
+def is_blank(img, thr=10):
+    return int(np.asarray(img).max()) < thr
+
+
 class ControlExtractor:
     def __init__(self, cfg: GenConfig, pose_detector=None):
         if pose_detector is None:
@@ -105,19 +166,15 @@ class ControlExtractor:
         self.cfg = cfg
         self.cache = {}
         self.masks = {}
+        self.pose_source = {}
 
-    def person_mask(self, ref):
+    def person_mask(self, ref, r=None):
         import cv2
+        import mediapipe as mp
         a = np.asarray(ref)
         h, w = a.shape[:2]
-        try:
-            import mediapipe as mp
-            with mp.solutions.pose.Pose(static_image_mode=True, model_complexity=1, enable_segmentation=True,
-                                        min_detection_confidence=0.3) as det:
-                r = det.process(a)
-        except Exception:
-            return None
-        if r.pose_landmarks is None or r.segmentation_mask is None:
+        r = r if r is not None else mediapipe_landmarks(ref)
+        if r is None or r.pose_landmarks is None or r.segmentation_mask is None:
             return None
         m = (r.segmentation_mask > 0.5).astype(np.uint8)
         diag = float(np.hypot(h, w))
@@ -139,13 +196,24 @@ class ControlExtractor:
         ref = cover_resize(Image.open(ref_path).convert("RGB"), size)
         pose = self.openpose(ref, detect_resolution=512, image_resolution=max(size), include_hand=True, include_face=True)
         pose = cover_resize(pose.convert("RGB"), size)
+        mp_result = mediapipe_landmarks(ref)
+        source = "openpose"
+        if is_blank(pose) and self.cfg.pose_fallback == "mediapipe":
+            fb = openpose_from_mediapipe(mp_result, size)
+            if fb is not None:
+                pose, source = fb, "mediapipe"
+            else:
+                source = "none"
+        elif is_blank(pose):
+            source = "none"
+        self.pose_source[key] = source
         g = cv2.cvtColor(np.asarray(ref), cv2.COLOR_RGB2GRAY)
         if self.cfg.canny_blur > 1:
             k = self.cfg.canny_blur | 1
             g = cv2.bilateralFilter(g, k, 75, 75)
             g = cv2.GaussianBlur(g, (k, k), 0)
         edges = cv2.Canny(g, self.cfg.canny_low, self.cfg.canny_high)
-        mask = self.person_mask(ref) if self.cfg.canny_person_only else None
+        mask = self.person_mask(ref, mp_result) if self.cfg.canny_person_only else None
         if mask is not None:
             edges = edges * mask
         canny = Image.fromarray(edges).convert("RGB")
@@ -303,6 +371,7 @@ class GenMangaPipeline:
                 out.append((s, img, dict(variant=variant, seed=s, prompt=prompt, size=size, adapters=act, box=box,
                                          cn_pose=c.cn_scale_pose if v["pose"] else 0.0,
                                          cn_canny=c.cn_scale_canny if v["canny"] else 0.0,
+                                         pose_source=self.extractor.pose_source.get(self.extractor.last_key, ""),
                                          peak_vram_gb=round(peak, 2))))
         per_image = (time.time() - t_start) / max(len(out), 1)
         for _, _, meta in out:

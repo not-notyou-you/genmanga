@@ -447,9 +447,10 @@ def show_sweep(res, table, best, seeds=None, ref_id=None):
                               "pose_acc_bbox": "Akurasi pose (%)", "pose_gen_detected": "Pose terdeteksi",
                               "char_dino_sim": "Kemiripan karakter", "clip_score": "CLIP score",
                               "colorfulness": "Kecerahan warna", "rms_contrast": "Kontras", "edge_f1": "Edge F1",
-                              "memenuhi_pose": "Pose ≥ 95%"}).round(3)
+                              "memenuhi_pose": "Pose ≥ 95%", "pose_effective": "Pose efektif"}).round(3)
     print("Rata-rata atas semua referensi dan seed. Kecerahan warna & kontras lebih tinggi = tidak pudar. "
-          "Setelan dipilih di antara yang pose-nya ≥ 95%: kemiripan karakter + kecerahan warna + 0.5 × CLIP score (z-score).")
+          "Setelan dipilih di antara yang pose-nya ≥ 95%; bila tidak ada, di antara yang pose efektifnya "
+          "(akurasi × deteksi) paling tinggi (selisih ≤ 2 poin): kemiripan karakter + kecerahan warna + 0.5 × CLIP score (z-score).")
     try:
         mask = (table.canny_scale == best["canny_scale"]) & (table.char_weight == best["char_weight"])
         _display(t.style.apply(lambda r: ["background-color: #c8e6c9; font-weight: bold" if mask.iloc[r.name] else ""] * len(r), axis=1))

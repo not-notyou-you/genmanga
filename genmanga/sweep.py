@@ -89,12 +89,16 @@ def score(df, char_ref_dir, out_dir, embedder=None, pose_scorer=None):
     return res
 
 
-def summarize(res, min_pose=95.0):
+def summarize(res, min_pose=95.0, pose_margin=2.0):
     cols = ["pose_acc_bbox", "pose_gen_detected", "char_dino_sim", "clip_score", "colorfulness", "rms_contrast", "edge_f1"]
     cols = [c for c in cols if c in res]
     g = res.groupby(["canny_scale", "char_weight"])[cols].mean().reset_index()
-    ok = g[(g.pose_acc_bbox.fillna(0) >= min_pose) & (g.pose_gen_detected >= 0.9)] if "pose_acc_bbox" in g else g
-    pool = ok if len(ok) else g
+    if "pose_acc_bbox" in g:
+        g["pose_effective"] = g.pose_acc_bbox.fillna(0) * g.get("pose_gen_detected", 1.0)
+        ok = g[(g.pose_acc_bbox.fillna(0) >= min_pose) & (g.pose_gen_detected >= 0.9)]
+        pool = ok if len(ok) else g[g.pose_effective >= g.pose_effective.max() - pose_margin]
+    else:
+        ok = pool = g
     z = lambda x: (x - x.mean()) / (x.std() + 1e-9)
     pool = pool.assign(score=z(pool.char_dino_sim) + z(pool.colorfulness) + 0.5 * z(pool.clip_score))
     best = pool.loc[pool.score.idxmax()]

@@ -134,6 +134,18 @@ def main(style_src, char_src, work=None):
     friedman(res)
     tradeoff(res)
     from genmanga import story, strength
+    synth = os.path.join(ROOT, "examples", "refs_synthetic")
+    if os.path.isdir(synth):
+        blank = lambda img, **k: Image.new("RGB", img.size)
+        ex = G.ControlExtractor(GenConfig(), blank)
+        sref = os.path.join(synth, sorted(os.listdir(synth))[0])
+        _, spose, _ = ex(sref, (512, 768))
+        assert ex.pose_source[ex.last_key] == "mediapipe" and not G.is_blank(spose), "pose fallback"
+    from genmanga.sweep import summarize as sweep_summarize
+    sw = pd.DataFrame(dict(canny_scale=[0.0, 0.3], char_weight=[1.0, 1.0], pose_acc_bbox=[70.0, 93.0],
+                           pose_gen_detected=[0.7, 1.0], char_dino_sim=[0.6, 0.4], clip_score=[25.0, 20.0],
+                           colorfulness=[30.0, 20.0]))
+    assert sweep_summarize(sw)[1]["canny_scale"] == 0.3, "sweep must prefer pose when none reach the threshold"
     lib = os.path.join(ROOT, "examples", "pose_library")
     if os.path.isdir(lib):
         sres = story.run("PANEL: Raka melompat untuk smash | DIALOG: Sekarang!\nPANEL: Close-up wajah Raka | DIALOG: ここで決める！\n---\n"

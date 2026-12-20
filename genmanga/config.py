@@ -93,6 +93,7 @@ class GenConfig:
     guidance: float = 6.0
     clip_skip: int = 2
     page_long_side: int = 1024
+    pose_fallback: str = "mediapipe"
     gen_area: int = 1024 * 1024
     min_gen_side: int = 512
     seeds: List[int] = field(default_factory=lambda: [0, 1, 2, 3, 4])
