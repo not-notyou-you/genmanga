@@ -176,7 +176,28 @@ def make_optimizer(params, cfg, device):
                weight_decay=cfg.adam_weight_decay, eps=cfg.adam_epsilon)
 
 
-def train(data_dir, out_dir, cfg: TrainConfig):
+def finished_run(out_dir, cfg: TrainConfig):
+    summ = os.path.join(out_dir, "summary.json")
+    if not (os.path.isfile(summ) and os.path.isdir(os.path.join(out_dir, "final"))):
+        return None
+    try:
+        with open(summ, encoding="utf-8") as f:
+            s = json.load(f)
+    except (OSError, ValueError):
+        return None
+    want = json.loads(json.dumps(asdict(cfg), default=str))
+    return s if s.get("config") == want else None
+
+
+def train(data_dir, out_dir, cfg: TrainConfig, overwrite=False):
+    if not overwrite:
+        done = finished_run(out_dir, cfg)
+        if done is not None:
+            print(f"{out_dir}: training dengan konfigurasi ini sudah selesai, dilewati (overwrite=True untuk mengulang)")
+            return done
+        if os.path.isdir(os.path.join(out_dir, "final")):
+            raise FileExistsError(f"{out_dir} berisi hasil training dengan konfigurasi berbeda; "
+                                  f"pindahkan foldernya atau panggil train(..., overwrite=True)")
     from diffusers import AutoencoderKL, DDPMScheduler, UNet2DConditionModel
     from diffusers.optimization import get_scheduler
     from diffusers.training_utils import cast_training_params

@@ -273,7 +273,15 @@ def write_provenance(raw_dir, data_dir):
                          status=f"dipakai ({kept[fn]})" if fn in kept else f"dibuang: {reasons.get(fn, 'lainnya')}",
                          source_url="", creator="", license="", notes=""))
     out = pd.DataFrame(rows)
-    out.to_csv(os.path.join(data_dir, "provenance.csv"), index=False, encoding="utf-8")
+    path = os.path.join(data_dir, "provenance.csv")
+    if os.path.exists(path):
+        old = pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8", encoding_errors="replace")
+        manual = ["source_url", "creator", "license", "notes"]
+        if "md5" in old and all(c in old for c in manual):
+            prev = old.drop_duplicates("md5").set_index("md5")[manual]
+            for c in manual:
+                out[c] = [prev.at[m, c] if m in prev.index and prev.at[m, c] else v for m, v in zip(out.md5, out[c])]
+    out.to_csv(path, index=False, encoding="utf-8")
     return out
 
 

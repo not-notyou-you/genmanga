@@ -72,6 +72,13 @@ def main(style_src, char_src, work=None):
              val_every=2, checkpoint_every=2, grad_accum=1, lr_warmup_steps=1, learning_rate=5e-2)
     s_style = train(f"{work}/data/style", f"{work}/lora_style", TrainConfig(**t))
     s_char = train(f"{work}/data/char", f"{work}/lora_char", TrainConfig(**{**t, "hflip": False}))
+    again = train(f"{work}/data/char", f"{work}/lora_char", TrainConfig(**{**t, "hflip": False}))
+    assert again["best_val_step"] == s_char["best_val_step"] and os.path.isdir(f"{work}/lora_char/checkpoint-2"), "rerun deleted checkpoints"
+    try:
+        train(f"{work}/data/char", f"{work}/lora_char", TrainConfig(**{**t, "hflip": False, "max_train_steps": 6}))
+        raise AssertionError("config mismatch must not overwrite")
+    except FileExistsError:
+        pass
     assert write_provenance(char_src, f"{work}/data/char").shape[0] > 0
     assert merge_datasets({"style": f"{work}/data/style", "char": f"{work}/data/char"}, f"{work}/data/combined") > 0
     train(f"{work}/data/combined", f"{work}/lora_combined", TrainConfig(**{**t, "hflip": False}))

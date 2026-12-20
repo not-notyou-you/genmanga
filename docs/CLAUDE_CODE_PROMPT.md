@@ -72,6 +72,7 @@ Langkah:
 ## 5b. Riwayat insiden
 
 - 20 Des 2026: smoke test mengganti `generate.gen_size` menjadi ±128 px secara global. Run lengkap sesudahnya (4b, 5, 5b, 5c, 7–9) menghasilkan gambar gumpalan warna dan tidak valid. Diperbaiki: ukuran lewat `GenConfig.gen_area`, pagar `min_gen_side=512` di `panel_size`, resume di `run_cases`/`strength`/`baselines` hanya memakai ulang gambar dengan fingerprint dan ukuran yang cocok, smoke test memuat uji regresinya. Checkpoint terpilih run itu: style 1000, karakter 1400, gabungan 200.
+- 20 Des 2026 siang: "Restart & Run All" tanpa sengaja menjalankan ulang sel training; checkpoint LoRA style terhapus (karakter dan gabungan selamat). Diperbaiki: `train()` melewati run yang sudah selesai dengan konfigurasi sama, menolak (FileExistsError) bila konfigurasi berbeda, dan hanya menghapus dengan `overwrite=True`. `write_provenance` mempertahankan isian manual `source_url/creator/license/notes`. Sejak itu "Run All" aman.
 
 ## 6. Risiko yang belum teruji di GPU (perhatikan bila error)
 
