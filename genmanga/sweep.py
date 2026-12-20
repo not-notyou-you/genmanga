@@ -99,8 +99,11 @@ def summarize(res, min_pose=95.0, pose_margin=2.0):
         pool = ok if len(ok) else g[g.pose_effective >= g.pose_effective.max() - pose_margin]
     else:
         ok = pool = g
-    z = lambda x: (x - x.mean()) / (x.std() + 1e-9)
-    pool = pool.assign(score=z(pool.char_dino_sim) + z(pool.colorfulness) + 0.5 * z(pool.clip_score))
+    def z(x):
+        s = x.std(ddof=0)
+        return (x - x.mean()) / s if s and s == s else x * 0.0
+    score = (z(pool.char_dino_sim) + z(pool.colorfulness) + 0.5 * z(pool.clip_score)).fillna(0.0)
+    pool = pool.assign(score=score)
     best = pool.loc[pool.score.idxmax()]
     g["memenuhi_pose"] = g.index.isin(ok.index)
     return g, dict(canny_scale=float(best.canny_scale), char_weight=float(best.char_weight))
